@@ -36,12 +36,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar dependências (OBS Studio do PPA oficial, FFmpeg, simde)
+      - name: Instalar dependências (libobs, FFmpeg e simde do Ubuntu)
         run: |
-          sudo add-apt-repository -y ppa:obsproject/obs-studio
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config g++ \
-            libobs-dev obs-studio libavcodec-dev libavutil-dev libsimde-dev
+            libobs-dev libavcodec-dev libavutil-dev libsimde-dev
 
       - name: Compilar e testar
         run: |
