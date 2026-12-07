@@ -4,3 +4,5 @@ deps/
 e2e-out/
 dist/
 dist-installer/
+build-flatpak/
+.flatpak-builder/

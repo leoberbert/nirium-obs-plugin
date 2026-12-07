@@ -147,16 +147,13 @@ ctest --test-dir build                 # testes do protocolo (opcional)
 
 - **Firewall:** o celular só aparece na lista de WiFi se o PC aceitar UDP na porta 4698 (beacon multicast). Com `ufw`: `sudo ufw allow in proto udp from 192.168.0.0/16 to any port 4698` (ajuste a faixa da sua rede). Digitar o IP à mão funciona sem isso.
 
-- **Flatpak (`com.obsproject.Studio`):** o OBS roda isolado e usa o FFmpeg do runtime Flatpak, então o `.so` compilado contra o FFmpeg do sistema **provavelmente não carrega**. O plugin deve ser compilado contra o mesmo `libobs` e FFmpeg do Flatpak (SDK `org.freedesktop.Sdk` com a extensão do OBS). Com o `.so` compatível em mãos, instale por usuário:
+- **Flatpak (`com.obsproject.Studio`):** o `.so` do sistema não carrega no sandbox; o plugin precisa ser compilado como extensão do OBS Flatpak. Testado com OBS 33.0.3 (runtime 26.08): carrega e exibe vídeo. Compile e instale a extensão (precisa de `flatpak-builder` e `org.freedesktop.Sdk//26.08`):
 
   ```bash
-  P=~/.var/app/com.obsproject.Studio/config/obs-studio/plugins/niriun-obs
-  mkdir -p "$P/bin/64bit" "$P/data/locale"
-  cp niriun-obs.so "$P/bin/64bit/"
-  cp data/locale/*.ini "$P/data/locale/"
+  flatpak-builder --disable-rofiles-fuse --default-branch=stable --user --install --force-clean build-flatpak packaging/flatpak/com.obsproject.Studio.Plugin.Niriun.yml
   ```
 
-  Limitações dentro do sandbox: o Wi-Fi funciona, mas o **`adb` (USB) não está disponível** no Flatpak por padrão; use Wi-Fi ou IP manual. [INFERÊNCIA, não testado] Como alternativa, rode `adb forward tcp:4699 tcp:4699` no sistema e escolha no OBS "Usar IP do WiFi" com `127.0.0.1`.
+  Reinicie o OBS Flatpak. Dentro do sandbox o Wi-Fi funciona, mas o **`adb` (USB) não está disponível**; use Wi-Fi ou IP manual.
 
 **4. Rede:** o OBS precisa receber o beacon UDP **4698** (multicast) e abrir TCP **4699** até o celular (a descoberta por varredura usa a TCP **4697**). Com firewall ativo (`ufw`, `firewalld`) libere a UDP 4698 de entrada; se o celular não aparecer sozinho, use o IP manual.
 

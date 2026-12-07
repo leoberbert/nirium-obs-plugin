@@ -1,0 +1,24 @@
+# OBS Studio (Flatpak) extension: com.obsproject.Studio.Plugin.Niriun
+#
+# Local build and install (needs flatpak-builder and org.freedesktop.Sdk//26.08):
+#   flatpak-builder --user --install --force-clean build-flatpak packaging/flatpak/com.obsproject.Studio.Plugin.Niriun.yml
+# OBS then loads the plugin from /app/plugins/Niriun on the next start.
+id: com.obsproject.Studio.Plugin.Niriun
+runtime: com.obsproject.Studio
+runtime-version: stable
+sdk: org.freedesktop.Sdk//26.08
+build-extension: true
+separate-locales: false
+appstream-compose: false
+build-options:
+  prefix: /app/plugins/Niriun
+modules:
+  - name: niriun-obs
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DNIRIUN_BUILD_TESTS=OFF
+    sources:
+      - type: dir
+        path: ../..
