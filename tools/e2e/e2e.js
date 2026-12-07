@@ -10,9 +10,8 @@
 // tally (program / preview / off), camera controls, discovery, rotation, reconnection and codec changes.
 // Needs Node 22+ and ffmpeg in PATH.
 
-const { spawn } = require('child_process');
 const path = require('path');
-const { Obs, launchObs, makeChecker, parseArgs, sleep, waitFor } = require('./lib');
+const { Obs, Sim, launchObs, makeChecker, parseArgs, sleep, waitFor } = require('./lib');
 
 const args = parseArgs(process.argv.slice(2));
 if (typeof args.obs !== 'string') {
@@ -22,38 +21,6 @@ if (typeof args.obs !== 'string') {
 const OBS_DIR = path.resolve(args.obs);
 const OUT = path.resolve(typeof args.out === 'string' ? args.out : 'e2e-out');
 const { check, summary } = makeChecker();
-
-class Sim {
-  constructor(extra = []) {
-    this.events = [];
-    this.proc = spawn(process.execPath, [path.join(__dirname, '..', 'phone-sim', 'phone-sim.js'), ...extra], {
-      stdio: ['ignore', 'pipe', 'inherit'],
-    });
-    let buf = '';
-    this.proc.stdout.on('data', (d) => {
-      buf += d;
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        try {
-          this.events.push(JSON.parse(buf.slice(0, i)));
-        } catch {}
-        buf = buf.slice(i + 1);
-      }
-    });
-  }
-  count(ev, pred = () => true) {
-    return this.events.filter((e) => e.ev === ev && pred(e)).length;
-  }
-  async waitEvent(ev, pred = () => true, ms = 15000, after = 0) {
-    return waitFor(() => this.events.slice(after).find((e) => e.ev === ev && pred(e)), ms);
-  }
-  mark() {
-    return this.events.length;
-  }
-  kill() {
-    this.proc.kill();
-  }
-}
 
 async function main() {
   const sim = new Sim(['--rotate-after', '14', '--drop-idle']);

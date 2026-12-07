@@ -2,7 +2,8 @@
 // Stand-in for the Niriun phone app, to test the OBS plugin without a phone.
 //
 //   node tools/phone-sim/phone-sim.js [--name "Test Phone"] [--no-audio] [--no-beacon] [--log events.jsonl]
-//                                     [--rotate-after 6] [--drop-idle]
+//                                     [--rotate-after 6] [--drop-idle] [--port 4699] [--probe-port 4697]
+//                                     [--uuid <32 hex digits>] [--queue]
 //
 // It listens on TCP 4699 (control) and 4697 (probe) and multicasts the hello beacon, like the app does, then:
 //   * sends hello, sizes and the camera list when a client connects;
@@ -11,6 +12,9 @@
 //   * records everything the client sends (START, ACK, controls, tally, no-op) as JSON lines on stdout / --log;
 //   * --rotate-after N swaps width/height after N seconds with a fresh config packet (phone rotation);
 //   * --drop-idle drops the client after 10 s without any packet, like the app's idle timer.
+// --port/--probe-port/--uuid let several simulators (several phones) run side by side. --queue behaves like the
+// app: one computer at a time, the next connection waits (connected, no hello) until the first one leaves; without
+// it a second connection is refused.
 // Needs ffmpeg in PATH.
 
 const net = require('net');
@@ -29,7 +33,10 @@ const NAME = typeof args.name === 'string' ? args.name : 'Niriun Test Phone';
 const LOG = typeof args.log === 'string' ? fs.createWriteStream(args.log, { flags: 'w' }) : null;
 const ROTATE_AFTER = Number(args['rotate-after'] || 0);
 const DUMP = typeof args.dump === 'string' ? fs.createWriteStream(args.dump) : null; // raw video payloads, for ffmpeg
-const UUID = Buffer.from('00112233445566778899AABBCCDDEEFF', 'hex');
+const UUID = Buffer.from(typeof args.uuid === 'string' ? args.uuid : '00112233445566778899AABBCCDDEEFF', 'hex');
+const PORT = Number(args.port || 4699);
+const PROBE_PORT = Number(args['probe-port'] || 4697);
+const waiting = []; // --queue: connections accepted by the kernel but not served yet
 
 const T = { HELLO: 1, AUDIO: 7, VIDEO: 8, ACK: 9, SIZES: 0x0a, START: 0x0b, CONTROL: 0x10, PEER: 0x11, CAMERAS: 0x18, USAGE: 0x1a, TALLY: 0x30 };
 
@@ -299,11 +306,7 @@ function onPacket(type, body) {
   }
 }
 
-const server = net.createServer((sock) => {
-  if (client) {
-    sock.destroy();
-    return;
-  }
+function serve(sock) {
   client = sock;
   sock.setNoDelay(true);
   event({ ev: 'connected', peer: sock.remoteAddress });
@@ -345,11 +348,26 @@ const server = net.createServer((sock) => {
     if (streamer) streamer.stop();
     streamer = null;
     event({ ev: 'disconnected' });
+    while (waiting.length) {
+      const next = waiting.shift();
+      if (!next.destroyed) {
+        serve(next);
+        break;
+      }
+    }
   };
   sock.on('close', done);
   sock.on('error', () => {});
+}
+
+const server = net.createServer((sock) => {
+  if (!client) return serve(sock);
+  if (!args.queue) return sock.destroy();
+  event({ ev: 'queued', peer: sock.remoteAddress });
+  sock.on('error', () => {});
+  waiting.push(sock);
 });
-server.listen(4699, '::', () => event({ ev: 'listening', port: 4699 }));
+server.listen(PORT, '::', () => event({ ev: 'listening', port: PORT }));
 
 // Probe port: hello, then close.
 net
@@ -358,7 +376,7 @@ net
     sock.end(helloPacket());
     event({ ev: 'probe', peer: sock.remoteAddress });
   })
-  .listen(4697, '::', () => event({ ev: 'listening', port: 4697 }));
+  .listen(PROBE_PORT, '::', () => event({ ev: 'listening', port: PROBE_PORT }));
 
 // Beacon: only while nobody is connected, on every IPv4 interface, every 2 s.
 if (!args['no-beacon']) {

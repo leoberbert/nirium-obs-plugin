@@ -170,4 +170,37 @@ class Obs {
   }
 }
 
-module.exports = { Obs, WS_PORT, launchObs, makeChecker, parseArgs, sleep, waitFor };
+/** A phone simulator process (tools/phone-sim) and the events it reports. */
+class Sim {
+  constructor(extra = []) {
+    this.events = [];
+    this.proc = spawn(process.execPath, [path.join(__dirname, '..', 'phone-sim', 'phone-sim.js'), ...extra], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    let buf = '';
+    this.proc.stdout.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        try {
+          this.events.push(JSON.parse(buf.slice(0, i)));
+        } catch {}
+        buf = buf.slice(i + 1);
+      }
+    });
+  }
+  count(ev, pred = () => true) {
+    return this.events.filter((e) => e.ev === ev && pred(e)).length;
+  }
+  async waitEvent(ev, pred = () => true, ms = 15000, after = 0) {
+    return waitFor(() => this.events.slice(after).find((e) => e.ev === ev && pred(e)), ms);
+  }
+  mark() {
+    return this.events.length;
+  }
+  kill() {
+    this.proc.kill();
+  }
+}
+
+module.exports = { Obs, Sim, WS_PORT, launchObs, makeChecker, parseArgs, sleep, waitFor };

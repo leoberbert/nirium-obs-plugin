@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+// End-to-end test of several phones and several sources against a real OBS Studio (portable copy) and
+// tools/phone-sim (see e2e.js for the OBS setup).
+//
+//   node tools/e2e/multi-e2e.js --obs <portable OBS folder> [--out <dir>]
+//
+//   1. Two phones at once: a second phone is added while the first one is on air and streaming; the first must not
+//      be interrupted.
+//   2. One phone, two sources (the phone serves one computer at a time, like the app): a saved activated source
+//      never takes the phone from another one, Activate does not take it from a source that is on air, and takes it
+//      from one that is not (without the old source taking it back).
+
+const path = require('path');
+const { Obs, Sim, launchObs, makeChecker, parseArgs, sleep, waitFor } = require('./lib');
+
+const args = parseArgs(process.argv.slice(2));
+if (typeof args.obs !== 'string') {
+  console.error('usage: node multi-e2e.js --obs <portable OBS folder> [--out <dir>]');
+  process.exit(2);
+}
+const OBS_DIR = path.resolve(args.obs);
+const OUT = path.resolve(typeof args.out === 'string' ? args.out : 'e2e-out');
+const { check, summary } = makeChecker();
+
+const UUID_A = 'A1'.repeat(16);
+const UUID_B = 'B2'.repeat(16);
+
+async function main() {
+  const simA = new Sim(['--name', 'Phone A', '--uuid', UUID_A, '--port', '4699', '--probe-port', '4697', '--queue']);
+  const simB = new Sim(['--name', 'Phone B', '--uuid', UUID_B, '--port', '4799', '--probe-port', '4797', '--queue']);
+  await simA.waitEvent('listening');
+  await simB.waitEvent('listening');
+
+  const obsProcess = launchObs(OBS_DIR, OUT);
+  const obs = new Obs(OBS_DIR);
+  let exitCode = 1;
+  try {
+    check('OBS started and obs-websocket answers', await obs.connect(90000));
+    if (!obs.ws) return;
+
+    await obs.reset(['Live', 'Backup', 'Spare']);
+    for (const sceneName of ['Live', 'Backup', 'Spare']) await obs.request('CreateScene', { sceneName });
+    await obs.request('SetCurrentProgramScene', { sceneName: 'Live' });
+
+    // A source that only lists devices, to learn the address the beacons came from.
+    await obs.request('CreateInput', { sceneName: 'Spare', inputName: 'Lister', inputKind: 'niriun_source', sceneItemEnabled: true });
+    const listed = await waitFor(async () => {
+      const r = await obs.request('GetInputPropertiesListPropertyItems', { inputName: 'Lister', propertyName: 'device_list' });
+      const a = r.propertyItems.find((i) => i.itemName.startsWith('Phone A [WiFi]'));
+      const b = r.propertyItems.find((i) => i.itemName.startsWith('Phone B [WiFi]'));
+      return a && b ? { a, b } : null;
+    }, 12000, 500);
+    check('both phones appear in the device list', !!listed);
+    if (!listed) return;
+    const ipOf = (item) => /\(([^)]+)\)/.exec(item.itemName)[1];
+    const ipA = ipOf(listed.a);
+    const ipB = ipOf(listed.b);
+    await obs.request('RemoveInput', { inputName: 'Lister' });
+
+    const settingsFor = (uuid, ip, port, activated) => ({
+      device_list: 'uuid:' + uuid, app_port: port, cur_dev_type: 2, cur_dev_id: uuid, cur_dev_ip: ip, cur_dev_name: 'sim', activated,
+    });
+    const make = (scene, name, uuid, ip, port, activated) =>
+      obs.request('CreateInput', { sceneName: scene, inputName: name, inputKind: 'niriun_source', sceneItemEnabled: true, inputSettings: settingsFor(uuid, ip, port, activated) });
+    const press = (name) => obs.request('PressInputPropertiesButton', { inputName: name, propertyName: 'activate' });
+    const isActivated = async (name) => (await obs.request('GetInputSettings', { inputName: name })).inputSettings.activated === true;
+
+    // ---- 1. two phones at once ------------------------------------------------------------------------------
+    let mA = simA.mark();
+    await make('Live', 'CamA', UUID_A, ipA, 4699, false);
+    await press('CamA');
+    check('phone A streams (START received)', !!(await simA.waitEvent('start', () => true, 15000, mA)));
+    check('phone A gets tally = program', !!(await simA.waitEvent('tally', (e) => e.state === 'program', 8000, mA)));
+    await sleep(2000);
+
+    const acksBefore = simA.count('ack');
+    const mB = simB.mark();
+    await make('Live', 'CamB', UUID_B, ipB, 4799, false);
+    await press('CamB');
+    check('phone B streams while A is on air (START received)', !!(await simB.waitEvent('start', () => true, 15000, mB)));
+    check('phone B gets tally = program', !!(await simB.waitEvent('tally', (e) => e.state === 'program', 8000, mB)));
+    await sleep(2500);
+    check('phone A was not interrupted by adding B', simA.count('disconnected') === 0 && simA.count('ack') > acksBefore + 20,
+      `${simA.count('disconnected')} disconnects, ${simA.count('ack') - acksBefore} new acks`);
+    check('both pictures are not blank',
+      (await obs.screenshot('CamA', path.join(OUT, 'multi-A.png'))) > 15000 && (await obs.screenshot('CamB', path.join(OUT, 'multi-B.png'))) > 15000);
+
+    // ---- 2. one phone, two sources --------------------------------------------------------------------------
+    mA = simA.mark();
+    await make('Spare', 'CamA2', UUID_A, ipA, 4699, true);
+    await sleep(3500);
+    check('a saved activated source does not take phone A from the one using it', !(await isActivated('CamA2')) && (await isActivated('CamA')));
+    check('... and it never even queued on the phone', simA.events.slice(mA).every((e) => e.ev !== 'queued' && e.ev !== 'connected'),
+      JSON.stringify(simA.events.slice(mA).map((e) => e.ev)));
+
+    await press('CamA2');
+    await sleep(2500);
+    check('Activate does not take the phone from a source that is on air', !(await isActivated('CamA2')) && (await isActivated('CamA')) && simA.count('disconnected') === 0);
+
+    // Off air: the Live scene (CamA and CamB) leaves the program; CamB must stay connected.
+    await obs.request('SetCurrentProgramScene', { sceneName: 'Backup' });
+    await sleep(1500);
+    mA = simA.mark();
+    const connectedBefore = simA.count('connected');
+    await press('CamA2');
+    const started = await simA.waitEvent('start', () => true, 15000, mA);
+    check('Activate takes phone A from a source that is off air', !!started && (await isActivated('CamA2')) && !(await isActivated('CamA')));
+    await sleep(7000);
+    check('the old source does not take it back (no ping-pong)', simA.count('connected') === connectedBefore + 1 && (await isActivated('CamA2')) && !(await isActivated('CamA')),
+      `${simA.count('connected') - connectedBefore} new connections`);
+    check('phone B stayed connected through all of it', simB.count('disconnected') === 0);
+    check('CamA2 shows a picture', (await obs.screenshot('CamA2', path.join(OUT, 'multi-A2.png'))) > 15000);
+
+    exitCode = 0;
+  } catch (e) {
+    check('test run completed without exception', false, e.message);
+  } finally {
+    obsProcess.kill();
+    simA.kill();
+    simB.kill();
+    process.exit(summary() || exitCode);
+  }
+}
+
+main();

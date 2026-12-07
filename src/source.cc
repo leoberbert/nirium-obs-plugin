@@ -30,6 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -79,6 +80,7 @@ constexpr uint64_t kKeepAliveMs = 3000;
 constexpr uint64_t kProbeCooldownMs = 8000;
 constexpr size_t kMaxQueuedVideo = 16;
 constexpr int kRetryDelayMs = 2000;
+constexpr uint64_t kHelloWarnMs = 4000;
 
 const char *const kResolutions[] = {"640x360", "640x480", "1280x720", "1920x1080", "2560x1440", "3840x2160"};
 const int kFrameRates[] = {24, 30, 60};
@@ -112,6 +114,7 @@ struct StartParams {
 
 /** What the properties dialog shows about the live connection. */
 struct Info {
+    bool linked = false;     // TCP is up, the phone has not said hello yet (its single slot may be taken)
     bool connected = false;
     bool streaming = false;
     std::string phone;
@@ -161,6 +164,8 @@ struct Session {
 
     // network-thread state
     bool got_hello = false;
+    bool warned_hello = false;
+    uint64_t linked_ms = 0;
     bool started = false;
     niriun::Sizes sizes;
     int last_tally = -1;
@@ -253,6 +258,9 @@ struct NiriunSource {
         last_error = e;
     }
 
+    /** Another source took the phone: stop serving it and say so. */
+    void yield_to(const char *other);
+
     void run();
     socket_t connect_target(Target &t);
     void run_session(socket_t sock, const StartParams &sp);
@@ -306,6 +314,92 @@ bool parse_resolution(const char *s, int *w, int *h)
         return false;
     *w = cx;
     *h = cy;
+    return true;
+}
+
+// ---- one phone, one source ---------------------------------------------------------------------------------
+//
+// The phone serves a single computer at a time. A second source aimed at the same phone still connects (the
+// connection waits in the phone's accept queue) but never gets a hello, so it looked like "nothing happens" until
+// the phone was stopped and started again. Sources removed from a scene stay alive in OBS for a while (undo
+// history), activated and holding the phone. So the phone is owned by one source at a time, here, in OBS:
+// pressing Activate takes it from another source (unless that one is on air); loading a saved activated source
+// never does.
+
+std::mutex g_owner_lock;
+std::map<std::string, NiriunSource *> g_owners;
+
+std::string device_key(const Target &t)
+{
+    switch (t.type) {
+    case DeviceType::DISCOVERED:
+        return DEV_PREFIX_UUID + t.id;
+    case DeviceType::ADB:
+        return DEV_PREFIX_ADB + t.id;
+    case DeviceType::WIFI_MANUAL:
+        // The same phone may be picked by its address: use its identity when discovery knows the address (only for
+        // the app's own port: a forwarded port on one address can be a different phone).
+        if (t.port == niriun::kTcpPort)
+            for (const DeviceInfo &d : Discovery::instance().devices())
+                if (d.ip == t.ip)
+                    return DEV_PREFIX_UUID + d.uuid;
+        return "ip:" + t.ip + ":" + std::to_string(t.port);
+    case DeviceType::NONE:
+        break;
+    }
+    return std::string();
+}
+
+std::string message_with_source(const char *format, const char *source)
+{
+    char buf[512];
+    snprintf(buf, sizeof(buf), format, source);
+    return buf;
+}
+
+void release_device(NiriunSource *self)
+{
+    std::lock_guard<std::mutex> g(g_owner_lock);
+    for (auto it = g_owners.begin(); it != g_owners.end();) {
+        if (it->second == self)
+            it = g_owners.erase(it);
+        else
+            ++it;
+    }
+}
+
+/**
+ * Makes [self] the owner of the phone in [t]. False when another source keeps it: [takeover] (the user pressed
+ * Activate) takes it from a source that is not on air, otherwise the other source stays. [holder] names it.
+ */
+bool claim_device(NiriunSource *self, const Target &t, bool takeover, std::string *holder)
+{
+    const std::string key = device_key(t);
+    std::lock_guard<std::mutex> g(g_owner_lock);
+    for (auto it = g_owners.begin(); it != g_owners.end();) {
+        if (it->second == self && it->first != key)
+            it = g_owners.erase(it);
+        else
+            ++it;
+    }
+    if (key.empty())
+        return true;
+
+    auto found = g_owners.find(key);
+    if (found == g_owners.end() || found->second == self) {
+        g_owners[key] = self;
+        return true;
+    }
+
+    NiriunSource *other = found->second;
+    if (!takeover || other->on_program.load()) {
+        *holder = obs_source_get_name(other->source);
+        return false;
+    }
+    other->yield_to(obs_source_get_name(self->source));
+    found->second = self;
+    ilog("phone %s: \"%s\" took it from \"%s\"", key.c_str(), obs_source_get_name(self->source),
+         obs_source_get_name(other->source));
     return true;
 }
 
@@ -441,6 +535,16 @@ void Session::decode_loop()
 
 // ---- NiriunSource: network thread ------------------------------------------------------------------------
 
+void NiriunSource::yield_to(const char *other)
+{
+    activated = false;
+    set_error(message_with_source(LOC("TakenBy"), other));
+    obs_data_t *settings = obs_source_get_settings(source);
+    obs_data_set_bool(settings, OPT_IS_ACTIVATED, false);
+    obs_data_release(settings);
+    wake.set();
+}
+
 socket_t NiriunSource::connect_target(Target &t)
 {
     std::string host;
@@ -541,6 +645,7 @@ bool NiriunSource::handle_packet(Session &s, niriun::Framer &framer, const std::
             ilog("phone: \"%s\" (%s)", h.name.c_str(), h.uuid_hex().c_str());
             Discovery::instance().note(h.uuid_hex(), h.name, peer);
             publish([&](Info &i) {
+                i.linked = false;
                 i.connected = true;
                 i.phone = h.name;
             });
@@ -708,13 +813,24 @@ void NiriunSource::run_session(socket_t sock, const StartParams &sp)
 
     // "Connected" waits for the phone's hello: a TCP connect alone also succeeds when the phone's single slot is
     // still busy with a previous computer (the connection waits in its accept backlog and nothing arrives).
-    publish([](Info &i) { i = Info(); });
+    publish([](Info &i) {
+        i = Info();
+        i.linked = true;
+    });
     set_error("");
+    s.linked_ms = niriun::now_ms();
     ilog("connected to %s", peer.c_str());
 
     niriun::Framer framer;
     while (!stopping.load() && s.alive.load() && should_connect() && params() == sp) {
         flush_outgoing(s);
+
+        if (!s.got_hello && !s.warned_hello && niriun::now_ms() - s.linked_ms > kHelloWarnMs) {
+            s.warned_hello = true;
+            elog("no hello from the phone after %llus: its single slot is probably taken (another computer or "
+                 "source), or the app is stuck; stop and start the phone app if it stays like this",
+                 (unsigned long long)(kHelloWarnMs / 1000));
+        }
 
         int w = net_wait_readable(sock, 50);
         if (w < 0)
@@ -901,7 +1017,21 @@ void load_settings(NiriunSource *s, obs_data_t *settings)
         std::lock_guard<std::mutex> g(s->cfg_lock);
         s->target = t;
     }
-    s->activated = obs_data_get_bool(settings, OPT_IS_ACTIVATED) && valid;
+    bool want = obs_data_get_bool(settings, OPT_IS_ACTIVATED) && valid;
+    if (want) {
+        // A saved activated source never takes the phone from another one.
+        std::string holder;
+        if (claim_device(s, t, false, &holder)) {
+            s->set_error("");
+        } else {
+            want = false;
+            obs_data_set_bool(settings, OPT_IS_ACTIVATED, false);
+            s->set_error(message_with_source(LOC("InUseBy"), holder.c_str()));
+        }
+    } else {
+        release_device(s);
+    }
+    s->activated = want;
     s->wake.set();
 }
 
@@ -936,6 +1066,7 @@ void niriun_destroy(void *data)
     s->wake.set();
     if (s->net_thread.joinable())
         s->net_thread.join();
+    release_device(s);
     delete s;
 }
 
@@ -1025,7 +1156,7 @@ std::string status_text(NiriunSource *s)
     } else if (!s->activated.load()) {
         snprintf(buf, sizeof(buf), "%s", LOC("StatusIdle"));
     } else if (!info.connected) {
-        snprintf(buf, sizeof(buf), "%s", LOC("StatusSearching"));
+        snprintf(buf, sizeof(buf), "%s", LOC(info.linked ? "StatusLinked" : "StatusSearching"));
     } else {
         const char *tally = s->tally() == niriun::kTallyProgram ? LOC("TallyProgram")
                             : s->tally() == niriun::kTallyPreview ? LOC("TallyPreview")
@@ -1112,6 +1243,7 @@ bool activate_clicked(obs_properties_t *ppts, obs_property_t *, void *data)
         obs_data_set_bool(settings, OPT_IS_ACTIVATED, false);
         obs_data_release(settings);
         s->activated = false;
+        release_device(s);
         s->set_error("");
         s->wake.set();
         ilog("deactivated");
@@ -1125,6 +1257,15 @@ bool activate_clicked(obs_properties_t *ppts, obs_property_t *, void *data)
     if (!make_target(settings, id, &t, &err)) {
         elog("cannot activate: %s", err.c_str());
         s->set_error(err);
+        obs_data_release(settings);
+        apply_activation_ui(ppts, s, false);
+        return true;
+    }
+
+    std::string holder;
+    if (!claim_device(s, t, true, &holder)) {
+        elog("cannot activate: the phone is in use by \"%s\"", holder.c_str());
+        s->set_error(message_with_source(LOC("InUseBy"), holder.c_str()));
         obs_data_release(settings);
         apply_activation_ui(ppts, s, false);
         return true;
