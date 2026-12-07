@@ -147,7 +147,13 @@ ctest --test-dir build                 # testes do protocolo (opcional)
 
 - **Firewall:** o celular só aparece na lista de WiFi se o PC aceitar UDP na porta 4698 (beacon multicast). Com `ufw`: `sudo ufw allow in proto udp from 192.168.0.0/16 to any port 4698` (ajuste a faixa da sua rede). Digitar o IP à mão funciona sem isso.
 
-- **Flatpak (`com.obsproject.Studio`):** o `.so` do sistema não carrega no sandbox; o plugin precisa ser compilado como extensão do OBS Flatpak. Testado com OBS 33.0.3 (runtime 26.08): carrega e exibe vídeo. Compile e instale a extensão (precisa de `flatpak-builder` e `org.freedesktop.Sdk//26.08`):
+- **Flatpak (`com.obsproject.Studio`):** o `.so` do sistema não carrega no sandbox; o plugin vai como extensão do OBS Flatpak. Testado com OBS 33.0.3 (runtime 26.08): carrega, o celular aparece na lista e exibe vídeo. Com o OBS Flatpak já instalado, baixe o `niriun-obs-<versão>-obs-flatpak.flatpak` da página de Releases e instale:
+
+  ```bash
+  flatpak install --user niriun-obs-<versão>-obs-flatpak.flatpak
+  ```
+
+  Ou compile você mesmo (precisa de `flatpak-builder` e `org.freedesktop.Sdk//26.08`):
 
   ```bash
   flatpak-builder --disable-rofiles-fuse --default-branch=stable --user --install --force-clean build-flatpak packaging/flatpak/com.obsproject.Studio.Plugin.Niriun.yml

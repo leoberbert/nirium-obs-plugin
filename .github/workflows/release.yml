@@ -1,7 +1,7 @@
 name: Release
 
 # Somente manual: Actions > Release > Run workflow.
-# Compila o plugin, gera o instalador (.exe), o pacote portátil (.zip) e o pacote Linux (.tar.gz) e publica uma GitHub Release.
+# Compila o plugin, gera o instalador (.exe), o pacote portátil (.zip), o pacote Linux (.tar.gz) e a extensão Flatpak (.flatpak) e publica uma GitHub Release.
 
 on:
   workflow_dispatch:
@@ -101,9 +101,42 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  flatpak:
+    name: Extensão Flatpak do OBS
+    needs: [validate, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar flatpak-builder, OBS Studio e SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub com.obsproject.Studio org.freedesktop.Sdk//26.08
+
+      - name: Compilar a extensão e gerar o .flatpak
+        run: |
+          set -euo pipefail
+          v="${VERSION#v}"
+          flatpak-builder --user --disable-rofiles-fuse --default-branch=stable --repo=repo --force-clean build-flatpak \
+            packaging/flatpak/com.obsproject.Studio.Plugin.Niriun.yml
+          mkdir -p dist-flatpak
+          flatpak build-bundle --runtime repo "dist-flatpak/niriun-obs-$v-obs-flatpak.flatpak" com.obsproject.Studio.Plugin.Niriun stable
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-package
+          path: dist-flatpak
+          if-no-files-found: error
+          retention-days: 1
+
   release:
     name: Instalador, pacote portátil e GitHub Release
-    needs: [validate, test, linux]
+    needs: [validate, test, linux, flatpak]
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -156,6 +189,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: linux-package
+          path: dist-installer
+
+      - name: Extensão Flatpak (.flatpak)
+        uses: actions/download-artifact@v4
+        with:
+          name: flatpak-package
           path: dist-installer
 
       - name: SHA256SUMS
