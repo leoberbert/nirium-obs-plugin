@@ -9,7 +9,10 @@
 //   2. One phone, two sources (the phone serves one computer at a time, like the app): a saved activated source
 //      never takes the phone from another one, Activate does not take it from a source that is on air, and takes it
 //      from one that is not (without the old source taking it back).
+//   3. A program that is not Niriun (Iriun Webcam connects to every phone it finds) holds the phone: the Niriun
+//      source takes it at once; a second Niriun client is told BUSY.
 
+const net = require('net');
 const path = require('path');
 const { Obs, Sim, launchObs, makeChecker, parseArgs, sleep, waitFor } = require('./lib');
 
@@ -24,12 +27,15 @@ const { check, summary } = makeChecker();
 
 const UUID_A = 'A1'.repeat(16);
 const UUID_B = 'B2'.repeat(16);
+const UUID_C = 'C3'.repeat(16);
 
 async function main() {
-  const simA = new Sim(['--name', 'Phone A', '--uuid', UUID_A, '--port', '4699', '--probe-port', '4697', '--queue']);
+  const simA = new Sim(['--name', 'Phone A', '--uuid', UUID_A, '--port', '4599', '--probe-port', '4597', '--queue']);
   const simB = new Sim(['--name', 'Phone B', '--uuid', UUID_B, '--port', '4799', '--probe-port', '4797', '--queue']);
   await simA.waitEvent('listening');
   await simB.waitEvent('listening');
+  const simC = new Sim(['--name', 'Phone C', '--uuid', UUID_C, '--port', '4899', '--probe-port', '4897', '--priority']);
+  await simC.waitEvent('listening');
 
   const obsProcess = launchObs(OBS_DIR, OUT);
   const obs = new Obs(OBS_DIR);
@@ -48,13 +54,15 @@ async function main() {
       const r = await obs.request('GetInputPropertiesListPropertyItems', { inputName: 'Lister', propertyName: 'device_list' });
       const a = r.propertyItems.find((i) => i.itemName.startsWith('Phone A [WiFi]'));
       const b = r.propertyItems.find((i) => i.itemName.startsWith('Phone B [WiFi]'));
-      return a && b ? { a, b } : null;
+      const c = r.propertyItems.find((i) => i.itemName.startsWith('Phone C [WiFi]'));
+      return a && b && c ? { a, b, c } : null;
     }, 12000, 500);
-    check('both phones appear in the device list', !!listed);
+    check('the three phones appear in the device list', !!listed, listed ? '' : JSON.stringify((await obs.request('GetInputPropertiesListPropertyItems', { inputName: 'Lister', propertyName: 'device_list' })).propertyItems.map((i) => i.itemName)));
     if (!listed) return;
     const ipOf = (item) => /\(([^)]+)\)/.exec(item.itemName)[1];
     const ipA = ipOf(listed.a);
     const ipB = ipOf(listed.b);
+    const ipC = ipOf(listed.c);
     await obs.request('RemoveInput', { inputName: 'Lister' });
 
     const settingsFor = (uuid, ip, port, activated) => ({
@@ -67,7 +75,7 @@ async function main() {
 
     // ---- 1. two phones at once ------------------------------------------------------------------------------
     let mA = simA.mark();
-    await make('Live', 'CamA', UUID_A, ipA, 4699, false);
+    await make('Live', 'CamA', UUID_A, ipA, 4599, false);
     await press('CamA');
     check('phone A streams (START received)', !!(await simA.waitEvent('start', () => true, 15000, mA)));
     check('phone A gets tally = program', !!(await simA.waitEvent('tally', (e) => e.state === 'program', 8000, mA)));
@@ -87,7 +95,7 @@ async function main() {
 
     // ---- 2. one phone, two sources --------------------------------------------------------------------------
     mA = simA.mark();
-    await make('Spare', 'CamA2', UUID_A, ipA, 4699, true);
+    await make('Spare', 'CamA2', UUID_A, ipA, 4599, true);
     await sleep(3500);
     check('a saved activated source does not take phone A from the one using it', !(await isActivated('CamA2')) && (await isActivated('CamA')));
     check('... and it never even queued on the phone', simA.events.slice(mA).every((e) => e.ev !== 'queued' && e.ev !== 'connected'),
@@ -111,6 +119,32 @@ async function main() {
     check('phone B stayed connected through all of it', simB.count('disconnected') === 0);
     check('CamA2 shows a picture', (await obs.screenshot('CamA2', path.join(OUT, 'multi-A2.png'))) > 15000);
 
+    // ---- 3. another program holds the phone ------------------------------------------------------------------
+    const iriun = net.connect(4899, ipC);
+    let iriunClosed = false;
+    iriun.on('close', () => (iriunClosed = true));
+    iriun.on('error', () => {});
+    iriun.on('data', () => {});
+    check('the other program got the phone first', !!(await simC.waitEvent('connected', () => true, 5000)));
+    const mC = simC.mark();
+    await make('Live', 'CamC', UUID_C, ipC, 4899, false);
+    await press('CamC');
+    check('the Niriun source takes the phone from the other program', !!(await simC.waitEvent('takeover', () => true, 8000, mC)) && !!(await simC.waitEvent('start', () => true, 15000, mC)));
+    check('the other program was hung up on', !!(await waitFor(() => iriunClosed, 3000)));
+    await sleep(2500);
+    check('CamC shows a picture', (await obs.screenshot('CamC', path.join(OUT, 'multi-C.png'))) > 15000);
+
+    // A second Niriun client (another OBS) is told BUSY and hung up on; CamC keeps the phone.
+    let gotBusy = false;
+    const second = net.connect(4899, ipC, () => second.write(Buffer.from([8, 0, 0, 0x32, 1, 0, 0, 0])));
+    second.on('error', () => {});
+    second.on('data', (d) => {
+      if (d.includes(Buffer.from([8, 0, 0, 0x33]))) gotBusy = true;
+    });
+    check('a second Niriun client is told BUSY', !!(await waitFor(() => gotBusy, 5000)));
+    check('... and CamC keeps the phone', simC.count('disconnected') === 1);
+    second.destroy();
+
     exitCode = 0;
   } catch (e) {
     check('test run completed without exception', false, e.message);
@@ -118,6 +152,7 @@ async function main() {
     obsProcess.kill();
     simA.kill();
     simB.kill();
+    simC.kill();
     process.exit(summary() || exitCode);
   }
 }

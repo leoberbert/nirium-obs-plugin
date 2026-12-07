@@ -3,7 +3,7 @@
 //
 //   node tools/phone-sim/phone-sim.js [--name "Test Phone"] [--no-audio] [--no-beacon] [--log events.jsonl]
 //                                     [--rotate-after 6] [--drop-idle] [--port 4699] [--probe-port 4697]
-//                                     [--uuid <32 hex digits>] [--queue]
+//                                     [--uuid <32 hex digits>] [--queue] [--priority]
 //
 // It listens on TCP 4699 (control) and 4697 (probe) and multicasts the hello beacon, like the app does, then:
 //   * sends hello, sizes and the camera list when a client connects;
@@ -14,7 +14,9 @@
 //   * --drop-idle drops the client after 10 s without any packet, like the app's idle timer.
 // --port/--probe-port/--uuid let several simulators (several phones) run side by side. --queue behaves like the
 // app: one computer at a time, the next connection waits (connected, no hello) until the first one leaves; without
-// it a second connection is refused.
+// it a second connection is refused. --priority is the app's current behavior: a connection whose first packet is
+// CLIENT_ID (the Niriun plugin) takes the phone from another program, or is told BUSY if the holder is a plugin too;
+// any other connection waits its turn.
 // Needs ffmpeg in PATH.
 
 const net = require('net');
@@ -38,7 +40,7 @@ const PORT = Number(args.port || 4699);
 const PROBE_PORT = Number(args['probe-port'] || 4697);
 const waiting = []; // --queue: connections accepted by the kernel but not served yet
 
-const T = { HELLO: 1, AUDIO: 7, VIDEO: 8, ACK: 9, SIZES: 0x0a, START: 0x0b, CONTROL: 0x10, PEER: 0x11, CAMERAS: 0x18, USAGE: 0x1a, TALLY: 0x30 };
+const T = { CLIENT_ID: 0x32, BUSY: 0x33, HELLO: 1, AUDIO: 7, VIDEO: 8, ACK: 9, SIZES: 0x0a, START: 0x0b, CONTROL: 0x10, PEER: 0x11, CAMERAS: 0x18, USAGE: 0x1a, TALLY: 0x30 };
 
 function event(obj) {
   const line = JSON.stringify({ t: Date.now(), ...obj });
@@ -258,6 +260,7 @@ class Streamer {
 // ---- control server ----------------------------------------------------------------------------------
 
 let client = null;
+let clientIsNiriun = false;
 let streamer = null;
 
 function onPacket(type, body) {
@@ -294,6 +297,10 @@ function onPacket(type, body) {
       event({ ev: 'tally', state: ['off', 'preview', 'program'][state] ?? state, name, length: body.length + 4 });
       break;
     }
+    case T.CLIENT_ID:
+      clientIsNiriun = true;
+      event({ ev: 'client_id' });
+      break;
     case T.HELLO:
       event({ ev: 'noop' });
       break;
@@ -306,8 +313,9 @@ function onPacket(type, body) {
   }
 }
 
-function serve(sock) {
+function serve(sock, niriun = false) {
   client = sock;
+  clientIsNiriun = niriun;
   sock.setNoDelay(true);
   event({ ev: 'connected', peer: sock.remoteAddress });
   sock.write(helloPacket());
@@ -351,7 +359,7 @@ function serve(sock) {
     while (waiting.length) {
       const next = waiting.shift();
       if (!next.destroyed) {
-        serve(next);
+        serve(next, next.niriun === true);
         break;
       }
     }
@@ -362,6 +370,27 @@ function serve(sock) {
 
 const server = net.createServer((sock) => {
   if (!client) return serve(sock);
+  if (args.priority) {
+    // Wait for the first packet: CLIENT_ID means the Niriun plugin.
+    sock.on('error', () => {});
+    sock.once('data', (d) => {
+      if (d.length >= 4 && d[3] === T.CLIENT_ID) {
+        if (clientIsNiriun) {
+          event({ ev: 'busy' });
+          sock.end(Buffer.from([8, 0, 0, T.BUSY, 0, 0, 0, 0]));
+        } else {
+          event({ ev: 'takeover' });
+          sock.niriun = true;
+          waiting.unshift(sock);
+          client.destroy();
+        }
+      } else {
+        event({ ev: 'queued', peer: sock.remoteAddress });
+        waiting.push(sock);
+      }
+    });
+    return;
+  }
   if (!args.queue) return sock.destroy();
   event({ ev: 'queued', peer: sock.remoteAddress });
   sock.on('error', () => {});

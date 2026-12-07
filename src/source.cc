@@ -81,6 +81,7 @@ constexpr uint64_t kProbeCooldownMs = 8000;
 constexpr size_t kMaxQueuedVideo = 16;
 constexpr int kRetryDelayMs = 2000;
 constexpr uint64_t kHelloWarnMs = 4000;
+constexpr int kBusyRetryMs = 3000;
 
 const char *const kResolutions[] = {"640x360", "640x480", "1280x720", "1920x1080", "2560x1440", "3840x2160"};
 const int kFrameRates[] = {24, 30, 60};
@@ -164,6 +165,7 @@ struct Session {
 
     // network-thread state
     bool got_hello = false;
+    bool busy = false;
     bool warned_hello = false;
     uint64_t linked_ms = 0;
     bool started = false;
@@ -195,6 +197,7 @@ struct NiriunSource {
     std::atomic<int> zoom{0};
     std::atomic<bool> on_program{false};
     std::atomic<bool> on_preview{false};
+    std::atomic<bool> phone_busy{false};  // the phone said another Niriun client has it
 
     std::mutex cfg_lock;
     Target target;
@@ -638,10 +641,17 @@ bool NiriunSource::handle_packet(Session &s, niriun::Framer &framer, const std::
     const size_t len = framer.size();
 
     switch (framer.type()) {
+    case niriun::kMsgBusy:
+        s.busy = true;
+        phone_busy = true;
+        ilog("the phone is in use by another Niriun client (another OBS or computer)");
+        return false;
+
     case niriun::kMsgHello: {
         niriun::Hello h;
         if (niriun::parse_hello(data, len, &h)) {
             s.got_hello = true;
+            phone_busy = false;
             ilog("phone: \"%s\" (%s)", h.name.c_str(), h.uuid_hex().c_str());
             Discovery::instance().note(h.uuid_hex(), h.name, peer);
             publish([&](Info &i) {
@@ -821,6 +831,12 @@ void NiriunSource::run_session(socket_t sock, const StartParams &sp)
     s.linked_ms = niriun::now_ms();
     ilog("connected to %s", peer.c_str());
 
+    // Say who we are before anything else: a phone held by another program (Iriun Webcam connects to every phone
+    // it finds) hands over to the first Niriun client that asks.
+    uint8_t id[niriun::kClientIdSize];
+    niriun::build_client_id(id);
+    s.send(id, sizeof(id));
+
     niriun::Framer framer;
     while (!stopping.load() && s.alive.load() && should_connect() && params() == sp) {
         flush_outgoing(s);
@@ -921,7 +937,7 @@ void NiriunSource::run()
         run_session(sock, sp);
 
         if (!stopping.load())
-            wake.wait_ms(500);
+            wake.wait_ms(phone_busy.load() ? kBusyRetryMs : 500);
     }
 
     if (adb_port) {
@@ -1156,7 +1172,7 @@ std::string status_text(NiriunSource *s)
     } else if (!s->activated.load()) {
         snprintf(buf, sizeof(buf), "%s", LOC("StatusIdle"));
     } else if (!info.connected) {
-        snprintf(buf, sizeof(buf), "%s", LOC(info.linked ? "StatusLinked" : "StatusSearching"));
+        snprintf(buf, sizeof(buf), "%s", LOC(s->phone_busy.load() ? "StatusBusy" : info.linked ? "StatusLinked" : "StatusSearching"));
     } else {
         const char *tally = s->tally() == niriun::kTallyProgram ? LOC("TallyProgram")
                             : s->tally() == niriun::kTallyPreview ? LOC("TallyPreview")
@@ -1243,6 +1259,7 @@ bool activate_clicked(obs_properties_t *ppts, obs_property_t *, void *data)
         obs_data_set_bool(settings, OPT_IS_ACTIVATED, false);
         obs_data_release(settings);
         s->activated = false;
+        s->phone_busy = false;
         release_device(s);
         s->set_error("");
         s->wake.set();
@@ -1279,6 +1296,7 @@ bool activate_clicked(obs_properties_t *ppts, obs_property_t *, void *data)
     obs_data_release(settings);
 
     s->set_error("");
+    s->phone_busy = false;
     {
         std::lock_guard<std::mutex> g(s->cfg_lock);
         s->target = t;

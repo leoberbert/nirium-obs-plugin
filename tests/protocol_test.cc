@@ -149,6 +149,8 @@ static void test_builders()
     n = build_control(b, kCtlZoom, 50);
     CHECK(n == 12 && rd32(b) == (12u | 0x10000000u) && rd32(b + 4) == 4 && rd32(b + 8) == 50);
 
+    n = build_client_id(b);
+    CHECK(n == kClientIdSize && b[3] == kMsgClientId && b[4] == 1);
     n = build_noop(b);
     CHECK(n == 4 && rd32(b) == (4u | 0x01000000u));
 

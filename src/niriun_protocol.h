@@ -48,6 +48,10 @@ enum MsgType : uint8_t {
     kMsgTally = 0x30,
     /** Niriun extension (phone -> PC): sent before a deliberate stop; what the source should show afterwards. */
     kMsgStopScreen = 0x31,
+    /** Niriun extension (PC -> phone): first packet of this plugin; the phone then gives it the slot another program holds. */
+    kMsgClientId = 0x32,
+    /** Niriun extension (phone -> PC): another Niriun client is using the phone; the phone hangs up right after. */
+    kMsgBusy = 0x33,
 };
 
 enum StopScreen : uint32_t {
@@ -297,6 +301,16 @@ inline size_t build_noop(uint8_t *out)
 {
     wr32(out, make_header(kMsgHello, kNoopSize));
     return kNoopSize;
+}
+
+constexpr size_t kClientIdSize = 8;
+
+/** Type 0x32: tells the phone this is the Niriun plugin, not another program (such as Iriun Webcam). */
+inline size_t build_client_id(uint8_t *out)
+{
+    wr32(out, make_header(kMsgClientId, kClientIdSize));
+    wr32(out + 4, 1);  // version
+    return kClientIdSize;
 }
 
 // ---- framing --------------------------------------------------------------------------------------------
