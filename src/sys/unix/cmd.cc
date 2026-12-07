@@ -56,7 +56,7 @@ cmd_execute(const char *path, const char *const argv[], pid_t *pid, char* out, s
         ssize_t n;
         if (out != NULL && out_size > 2) {
             n = read(fd[0], out, out_size - 1);
-            if (n < 0 || n >= out_size) {
+            if (n < 0 || (size_t)n >= out_size) {
                 elog("parent read: %s", strerror(errno));
                 ret = PROCESS_ERROR_GENERIC;
                 goto end;

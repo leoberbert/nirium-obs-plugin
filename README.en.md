@@ -60,9 +60,25 @@ ctest --test-dir build -C RelWithDebInfo             # protocol unit tests
 scripts\install-windows.ps1
 ```
 
-Linux / macOS: `cmake -S . -B build` with `libobs`, `obs-frontend-api` and FFmpeg found through CMake config files or
-pkg-config, then `cmake --build build`. On Linux the sources pass a `g++ -fsyntax-only` check and the unit tests run; the plugin itself
-has only been run on Windows, and macOS has not been compiled at all.
+## Install (Linux)
+
+Needs OBS Studio 29.1+ (FFmpeg 5.1+), `libobs` development files (`libobs-dev` / `obs-studio-devel`), FFmpeg `libavcodec`/`libavutil` headers
+and `simde`. `adb` is optional (USB connection).
+
+```bash
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build               # protocol unit tests
+scripts/install-linux.sh             # ~/.config/obs-studio/plugins/niriun-obs (add --flatpak for the Flatpak OBS)
+```
+
+`cmake --install build --prefix /usr` installs system-wide instead (`lib/obs-plugins` + `share/obs/obs-plugins/niriun-obs`; adjust
+`--prefix` to where your distribution's OBS looks). Hardware decoding tries CUDA, VAAPI and VDPAU, then falls back to software.
+The Flatpak OBS sandbox has no `adb` on its PATH; set `NIRIUN_ADB` or use Wi-Fi.
+
+Firewall: the phone only shows up in the WiFi list if the PC accepts UDP 4698 (multicast beacon), e.g. `sudo ufw allow in proto udp from 192.168.0.0/16 to any port 4698`. Typing the IP manually works without it.
+
+macOS: `cmake -S . -B build` the same way; it has not been compiled.
 
 ## Test
 

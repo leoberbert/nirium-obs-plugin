@@ -96,13 +96,13 @@ Abra o OBS, clique em **Fontes → +** e procure **Niriun** na lista. Se não ap
 
 ### 🐧 Linux
 
-> ⚠️ **Estado:** o workflow de Release publica só o pacote do Windows. No Linux o plugin precisa ser **compilado** por você, e ele ainda **não foi executado** no Linux (só passou na checagem de sintaxe do `g++` e nos testes do protocolo). Se tentar, relate o resultado nas issues.
+> ℹ️ **Estado:** o workflow de Release publica só o pacote do Windows. No Linux o plugin precisa ser **compilado** por você. Ele compila e linka sem avisos com OBS 33 e FFmpeg 8 e passa nos testes do protocolo; a CI compila em Ubuntu 24.04. Ele ainda **não foi executado** dentro do OBS no Linux. Se tentar, relate o resultado nas issues.
 
 **1. Dependências para compilar** (cabeçalhos de desenvolvimento do OBS e do FFmpeg, versão compatível com o seu OBS 32.x):
 
 ```bash
 # Debian/Ubuntu (OBS pelo PPA oficial ou pacote com libobs-dev)
-sudo apt install build-essential cmake pkg-config git libobs-dev obs-studio libavcodec-dev libavutil-dev
+sudo apt install build-essential cmake pkg-config git libobs-dev obs-studio libavcodec-dev libavutil-dev libsimde-dev
 # Fedora
 sudo dnf install gcc-c++ cmake pkgconf-pkg-config git obs-studio-devel ffmpeg-free-devel
 # Arch
@@ -131,10 +131,7 @@ ctest --test-dir build                 # testes do protocolo (opcional)
 - **Só para o seu usuário (sem sudo)**, funciona com o OBS do sistema, AppImage ou OBS compilado:
 
   ```bash
-  P=~/.config/obs-studio/plugins/niriun-obs
-  mkdir -p "$P/bin/64bit" "$P/data/locale"
-  cp build/niriun-obs.so "$P/bin/64bit/"
-  cp data/locale/*.ini "$P/data/locale/"
+  scripts/install-linux.sh              # OBS Flatpak: scripts/install-linux.sh --flatpak
   ```
 
 - **OBS portátil** (pasta descompactada, tarball ou AppImage extraído com `--appimage-extract`): copie para dentro da pasta do OBS, mantendo a mesma estrutura do plugin do usuário:
@@ -147,6 +144,8 @@ ctest --test-dir build                 # testes do protocolo (opcional)
   ```
 
   Se o seu OBS compilado usa `--prefix`, use `cmake --install build --prefix <esse prefixo>`.
+
+- **Firewall:** o celular só aparece na lista de WiFi se o PC aceitar UDP na porta 4698 (beacon multicast). Com `ufw`: `sudo ufw allow in proto udp from 192.168.0.0/16 to any port 4698` (ajuste a faixa da sua rede). Digitar o IP à mão funciona sem isso.
 
 - **Flatpak (`com.obsproject.Studio`):** o OBS roda isolado e usa o FFmpeg do runtime Flatpak, então o `.so` compilado contra o FFmpeg do sistema **provavelmente não carrega**. O plugin deve ser compilado contra o mesmo `libobs` e FFmpeg do Flatpak (SDK `org.freedesktop.Sdk` com a extensão do OBS). Com o `.so` compatível em mãos, instale por usuário:
 
