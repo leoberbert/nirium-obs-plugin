@@ -1,7 +1,7 @@
 name: Release
 
 # Somente manual: Actions > Release > Run workflow.
-# Compila o plugin, gera o instalador (.exe) e o pacote portátil (.zip) e publica uma GitHub Release.
+# Compila o plugin, gera o instalador (.exe), o pacote portátil (.zip) e o pacote Linux (.tar.gz) e publica uma GitHub Release.
 
 on:
   workflow_dispatch:
@@ -64,9 +64,46 @@ jobs:
     needs: validate
     uses: ./.github/workflows/ci.yml
 
+  linux:
+    name: Pacote Linux x64
+    needs: [validate, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar dependências
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config g++ \
+            libobs-dev libavcodec-dev libavutil-dev libsimde-dev
+
+      - name: Compilar e empacotar (.tar.gz)
+        run: |
+          set -euo pipefail
+          v="${VERSION#v}"
+          cmake -S . -B build -G Ninja
+          cmake --build build
+          pkg="niriun-obs-$v-linux-x64"
+          cmake --install build --prefix "$pkg"
+          mkdir "$pkg/scripts"
+          cp scripts/install-linux.sh "$pkg/scripts/"
+          cp LICENSE README.md "$pkg/"
+          mkdir -p dist-linux
+          tar -czf "dist-linux/$pkg.tar.gz" "$pkg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-package
+          path: dist-linux
+          if-no-files-found: error
+          retention-days: 1
+
   release:
     name: Instalador, pacote portátil e GitHub Release
-    needs: [validate, test]
+    needs: [validate, test, linux]
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -114,6 +151,12 @@ jobs:
           if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           & $iscc "/DAppVersion=$v" installer\niriun-obs.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC falhou" }
+
+      - name: Pacote Linux (.tar.gz)
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-package
+          path: dist-installer
 
       - name: SHA256SUMS
         run: |
