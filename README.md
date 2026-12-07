@@ -131,7 +131,7 @@ ctest --test-dir build                 # testes do protocolo (opcional)
 - **Só para o seu usuário (sem sudo)**, funciona com o OBS do sistema, AppImage ou OBS compilado:
 
   ```bash
-  scripts/install-linux.sh              # OBS Flatpak: scripts/install-linux.sh --flatpak
+  scripts/install-linux.sh
   ```
 
 - **OBS portátil** (pasta descompactada, tarball ou AppImage extraído com `--appimage-extract`): copie para dentro da pasta do OBS, mantendo a mesma estrutura do plugin do usuário:
@@ -147,19 +147,28 @@ ctest --test-dir build                 # testes do protocolo (opcional)
 
 - **Firewall:** o celular só aparece na lista de WiFi se o PC aceitar UDP na porta 4698 (beacon multicast). Com `ufw`: `sudo ufw allow in proto udp from 192.168.0.0/16 to any port 4698` (ajuste a faixa da sua rede). Digitar o IP à mão funciona sem isso.
 
-- **Flatpak (`com.obsproject.Studio`):** o `.so` do sistema não carrega no sandbox; o plugin vai como extensão do OBS Flatpak. Testado com OBS 33.0.3 (runtime 26.08): carrega, o celular aparece na lista e exibe vídeo. Com o OBS Flatpak já instalado, baixe o `niriun-obs-<versão>-obs-flatpak.flatpak` da página de Releases e instale:
+- **Flatpak (`com.obsproject.Studio`), passo a passo.** O `.so` do sistema não carrega no sandbox; o plugin vai como extensão do OBS Flatpak. Testado com OBS 33.0.3 (runtime 26.08), com o app Niriun real.
 
-  ```bash
-  flatpak install --user niriun-obs-<versão>-obs-flatpak.flatpak
-  ```
+  1. Instale o OBS Studio pelo Flatpak, se ainda não tiver: `flatpak install flathub com.obsproject.Studio`.
+  2. Baixe `niriun-obs-<versão>-obs-flatpak.flatpak` na [página de Releases](https://github.com/leoberbert/nirium-obs-plugin/releases).
+  3. Feche o OBS e instale a extensão:
 
-  Ou compile você mesmo (precisa de `flatpak-builder` e `org.freedesktop.Sdk//26.08`):
+     ```bash
+     flatpak install --user niriun-obs-<versão>-obs-flatpak.flatpak
+     ```
+
+     Se o OBS estiver instalado para todo o sistema (e não só para o seu usuário), use `flatpak install --system ...` no lugar de `--user`.
+  4. Confira: `flatpak list | grep -i niriun` deve mostrar `com.obsproject.Studio.Plugin.Niriun`.
+  5. Abra o OBS Flatpak, clique em **Fontes → +** e escolha **Niriun**. Se o celular não aparecer na lista de WiFi, libere a porta UDP 4698 no firewall (passo **4. Rede**, abaixo).
+  6. Para atualizar, baixe o `.flatpak` da versão nova e rode o mesmo comando. Para remover: `flatpak uninstall com.obsproject.Studio.Plugin.Niriun`.
+
+  Dentro do sandbox o Wi-Fi funciona, mas o **`adb` (USB) não está disponível**; use Wi-Fi ou IP manual.
+
+  Para compilar você mesmo (precisa de `flatpak-builder` e `org.freedesktop.Sdk//26.08`):
 
   ```bash
   flatpak-builder --disable-rofiles-fuse --default-branch=stable --user --install --force-clean build-flatpak packaging/flatpak/com.obsproject.Studio.Plugin.Niriun.yml
   ```
-
-  Reinicie o OBS Flatpak. Dentro do sandbox o Wi-Fi funciona, mas o **`adb` (USB) não está disponível**; use Wi-Fi ou IP manual.
 
 **4. Rede:** o OBS precisa receber o beacon UDP **4698** (multicast) e abrir TCP **4699** até o celular (a descoberta por varredura usa a TCP **4697**). Com firewall ativo (`ufw`, `firewalld`) libere a UDP 4698 de entrada; se o celular não aparecer sozinho, use o IP manual.
 

@@ -2,8 +2,8 @@
 # Installs niriun-obs.so into OBS Studio on Linux (per user, no root needed).
 #
 #   scripts/install-linux.sh                 # native OBS: ~/.config/obs-studio/plugins/niriun-obs
-#   scripts/install-linux.sh --flatpak       # Flatpak OBS: ~/.var/app/com.obsproject.Studio/config/obs-studio/plugins/niriun-obs
-#   scripts/install-linux.sh --uninstall [--flatpak]
+#   scripts/install-linux.sh --uninstall
+#   (Flatpak OBS: not supported here, install the .flatpak extension from the Releases page.)
 #   SO=/path/to/niriun-obs.so scripts/install-linux.sh
 set -euo pipefail
 
@@ -22,7 +22,6 @@ uninstall=0
 
 for a in "$@"; do
   case "$a" in
-    --flatpak) config="$HOME/.var/app/com.obsproject.Studio/config" ;;
     --uninstall) uninstall=1 ;;
     -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     *) echo "unknown option: $a" >&2; exit 2 ;;

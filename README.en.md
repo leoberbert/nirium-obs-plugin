@@ -69,12 +69,25 @@ and `simde`. `adb` is optional (USB connection).
 cmake -S . -B build
 cmake --build build
 ctest --test-dir build               # protocol unit tests
-scripts/install-linux.sh             # ~/.config/obs-studio/plugins/niriun-obs (add --flatpak for the Flatpak OBS)
+scripts/install-linux.sh             # ~/.config/obs-studio/plugins/niriun-obs
 ```
 
 `cmake --install build --prefix /usr` installs system-wide instead (`lib/obs-plugins` + `share/obs/obs-plugins/niriun-obs`; adjust
 `--prefix` to where your distribution's OBS looks). Hardware decoding tries CUDA, VAAPI and VDPAU, then falls back to software.
-The Flatpak OBS sandbox has no `adb` on its PATH; set `NIRIUN_ADB` or use Wi-Fi.
+
+### Flatpak OBS
+
+The system `.so` does not load inside the Flatpak sandbox; the plugin ships as an OBS Flatpak extension (tested with OBS 33.0.3, runtime 26.08).
+
+1. Install OBS Studio from Flatpak if needed: `flatpak install flathub com.obsproject.Studio`.
+2. Download `niriun-obs-<version>-obs-flatpak.flatpak` from the [Releases page](https://github.com/leoberbert/nirium-obs-plugin/releases).
+3. Close OBS and run `flatpak install --user niriun-obs-<version>-obs-flatpak.flatpak` (use `--system` if OBS is installed system-wide).
+4. Check: `flatpak list | grep -i niriun` shows `com.obsproject.Studio.Plugin.Niriun`.
+5. Start OBS, **Sources → +**, pick **Niriun**.
+6. Update by installing the newer `.flatpak` the same way; remove with `flatpak uninstall com.obsproject.Studio.Plugin.Niriun`.
+
+`adb` (USB) is not available inside the sandbox: use Wi-Fi or a manual IP. To build it yourself:
+`flatpak-builder --disable-rofiles-fuse --default-branch=stable --user --install --force-clean build-flatpak packaging/flatpak/com.obsproject.Studio.Plugin.Niriun.yml`
 
 Firewall: the phone only shows up in the WiFi list if the PC accepts UDP 4698 (multicast beacon), e.g. `sudo ufw allow in proto udp from 192.168.0.0/16 to any port 4698`. Typing the IP manually works without it.
 
