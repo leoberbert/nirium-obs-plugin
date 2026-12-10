@@ -3,7 +3,7 @@
 //
 //   node tools/phone-sim/phone-sim.js [--name "Test Phone"] [--no-audio] [--no-beacon] [--log events.jsonl]
 //                                     [--rotate-after 6] [--drop-idle] [--port 4699] [--probe-port 4697]
-//                                     [--uuid <32 hex digits>] [--queue] [--priority]
+//                                     [--uuid <32 hex digits>] [--queue] [--priority] [--image <file>]
 //
 // It listens on TCP 4699 (control) and 4697 (probe) and multicasts the hello beacon, like the app does, then:
 //   * sends hello, sizes and the camera list when a client connects;
@@ -151,7 +151,9 @@ class Streamer {
     const hevc = this.req.codec === 2;
     const ff = [
       '-hide_banner', '-loglevel', 'error', '-re',
-      '-f', 'lavfi', '-i', `testsrc2=size=${w}x${h}:rate=${this.req.fps}`,
+      ...(typeof args.image === 'string'
+        ? ['-loop', '1', '-framerate', String(this.req.fps), '-i', args.image, '-vf', `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`]
+        : ['-f', 'lavfi', '-i', `testsrc2=size=${w}x${h}:rate=${this.req.fps}`]),
       '-pix_fmt', 'yuv420p',
       ...(hevc
         ? ['-c:v', 'libx265', '-preset', 'ultrafast', '-tune', 'zerolatency', '-x265-params', 'log-level=error:keyint=60:frame-threads=1']
