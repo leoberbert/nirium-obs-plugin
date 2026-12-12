@@ -1,4 +1,4 @@
-// Niriun wire protocol, PC side (client). Layout and evidence: docs/PROTOCOL.md of github.com/leoberbert/Niriun.
+// Niriun wire protocol, PC side (client). Layout and evidence: docs/PROTOCOL.md of the Niriun app project.
 //
 // Pure C++17, no OBS or FFmpeg dependency, so it can be unit tested on its own (tests/protocol_test.cc).
 //

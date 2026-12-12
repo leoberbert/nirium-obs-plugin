@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>O celular vira câmera do OBS, e o OBS avisa o celular quando ele está no ar.</strong><br>
-  Plugin para OBS Studio que recebe vídeo e áudio do app <a href="https://github.com/leoberbert/Niriun">Niriun</a> pela rede Wi-Fi ou por cabo USB, sem programa extra no computador.
+  Plugin para OBS Studio que recebe vídeo e áudio do app <a href="https://play.google.com/store/apps/details?id=com.niriun.app">Niriun</a> pela rede Wi-Fi ou por cabo USB, sem programa extra no computador.
 </p>
 
 <p align="center">
@@ -180,7 +180,7 @@ Para remover: apague os arquivos que você copiou (`niriun-obs.so` e a pasta `ni
 
 - 🪟 Windows 10 ou 11 (64 bits), ou 🐧 Linux 64 bits (compilado por você, veja [Linux](#-linux))
 - 🎬 OBS Studio **32.x ou 33.x** (testado: 32.2.2 e 33.0.3): o plugin usa o FFmpeg do próprio OBS e se recusa a carregar se a versão for incompatível (precisa do mesmo `libavcodec`, hoje `avcodec-62`). Em outra versão do OBS, [compile o plugin](#-compilar) contra ela.
-- 📱 Celular Android com o app [Niriun](https://github.com/leoberbert/Niriun) com suporte ao tally (a versão seguinte à 0.1.2; o vídeo e o áudio funcionam com a 0.1.1 e a 0.1.2, sem tally)
+- 📱 Celular Android com o app [Niriun](https://play.google.com/store/apps/details?id=com.niriun.app) com suporte ao tally (a versão seguinte à 0.1.2; o vídeo e o áudio funcionam com a 0.1.1 e a 0.1.2, sem tally)
 - 🔌 *Opcional (USB):* `adb` no PATH ou o Android SDK instalado
 
 ---

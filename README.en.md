@@ -1,6 +1,6 @@
 # Niriun OBS plugin
 
-An OBS Studio source that receives the camera and microphone of a phone running [Niriun](https://github.com/leoberbert/Niriun),
+An OBS Studio source that receives the camera and microphone of a phone running [Niriun](https://play.google.com/store/apps/details?id=com.niriun.app),
 and tells the phone when the source is **on air** or in **preview** (tally).
 
 It started from [droidcam-obs-plugin](https://github.com/dev47apps/droidcam-obs-plugin) (GPL-2.0-or-later) by Dev47Apps, version 2.5.1
