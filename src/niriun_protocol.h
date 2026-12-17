@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <cmath>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,6 +53,8 @@ enum MsgType : uint8_t {
     kMsgClientId = 0x32,
     /** Niriun extension (phone -> PC): another Niriun client is using the phone; the phone hangs up right after. */
     kMsgBusy = 0x33,
+    /** Niriun extension (phone -> PC): zoom, torch, mirror and AE/AF lock of the camera, on connect and on every change. */
+    kMsgCameraState = 0x34,
 };
 
 enum StopScreen : uint32_t {
@@ -230,6 +233,60 @@ inline bool parse_stop_screen(const uint8_t *pkt, size_t len, StopScreen *mode)
     uint32_t m = rd32(pkt + 4);
     *mode = m == kStopBlack ? kStopBlack : m == kStopOffline ? kStopOffline : kStopClear;
     return true;
+}
+
+enum CameraStateFlag : uint32_t {
+    kCamTorchAvailable = 1,
+    kCamTorchOn = 2,
+    kCamMirrorOn = 4,
+    kCamLockOn = 8,
+};
+
+struct CameraState {
+    uint32_t flags = 0;
+    float zoom = 1.0f;      // camera zoom ratio, 1.0 = no zoom
+    float zoom_min = 1.0f;
+    float zoom_max = 1.0f;
+
+    bool torch_available() const { return flags & kCamTorchAvailable; }
+    bool torch() const { return flags & kCamTorchOn; }
+    bool mirror() const { return flags & kCamMirrorOn; }
+    bool lock() const { return flags & kCamLockOn; }
+
+    /** Lowest ratio of the phone's own zoom slider: max(1, zoom_min). */
+    float zoom_base() const { return zoom_min > 1.0f ? zoom_min : 1.0f; }
+
+    /** The phone's own zoom slider position: 0..100, logarithmic from zoom_base() to zoom_max. */
+    int zoom_percent() const
+    {
+        const float base = zoom_base();
+        if (!(zoom_max > base) || !(zoom > base))
+            return 0;
+        const double p = std::log((double)zoom / base) / std::log((double)zoom_max / base) * 100.0;
+        return p >= 100.0 ? 100 : (int)(p + 0.5);
+    }
+
+    /** Inverse of zoom_percent(): the camera ratio a slider position gives. */
+    float ratio_for_percent(int percent) const
+    {
+        const float base = zoom_base();
+        if (!(zoom_max > base))
+            return base;
+        const int p = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+        return (float)(base * std::pow((double)zoom_max / base, p / 100.0));
+    }
+};
+
+/** 0x34 from the phone: u32 flags, f32 zoom, f32 zoom_min, f32 zoom_max at offsets 4, 8, 12, 16. */
+inline bool parse_camera_state(const uint8_t *pkt, size_t len, CameraState *out)
+{
+    if (len < 20 || pkt[3] != kMsgCameraState)
+        return false;
+    out->flags = rd32(pkt + 4);
+    out->zoom = rdf32(pkt + 8);
+    out->zoom_min = rdf32(pkt + 12);
+    out->zoom_max = rdf32(pkt + 16);
+    return std::isfinite(out->zoom) && std::isfinite(out->zoom_min) && std::isfinite(out->zoom_max);
 }
 
 /** Audio packet: raw Opus (48 kHz mono, 20 ms) from offset 8. */

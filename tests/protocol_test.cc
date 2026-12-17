@@ -257,6 +257,33 @@ static void test_stop_screen()
     CHECK(!parse_stop_screen(p.data(), 7, &m));
 }
 
+static void test_camera_state()
+{
+    std::vector<uint8_t> body(16);
+    wr32(body.data(), kCamTorchAvailable | kCamMirrorOn);
+    wrf32(body.data() + 4, 2.5f);
+    wrf32(body.data() + 8, 0.6f);
+    wrf32(body.data() + 12, 10.0f);
+    auto p = make_packet(kMsgCameraState, body);
+    CameraState c;
+    CHECK(parse_camera_state(p.data(), p.size(), &c));
+    CHECK(c.torch_available() && !c.torch() && c.mirror() && !c.lock());
+    CHECK(c.zoom == 2.5f && c.zoom_min == 0.6f && c.zoom_max == 10.0f);
+    // Slider position <-> ratio use the phone's formula (base = max(1, min), logarithmic to max) and round-trip.
+    CHECK(c.zoom_percent() == 40);  // ln(2.5) / ln(10)
+    for (int pct : {0, 1, 40, 99, 100}) {
+        c.zoom = c.ratio_for_percent(pct);
+        CHECK(c.zoom_percent() == pct);
+    }
+    c.zoom = 1.0f;
+    CHECK(c.zoom_percent() == 0);
+    c.zoom_max = 1.0f;  // a camera that cannot zoom
+    CHECK(c.zoom_percent() == 0 && c.ratio_for_percent(50) == 1.0f);
+    CHECK(!parse_camera_state(p.data(), 19, &c));
+    wrf32(p.data() + 8, NAN);
+    CHECK(!parse_camera_state(p.data(), p.size(), &c));
+}
+
 int main()
 {
     test_header();
@@ -264,6 +291,7 @@ int main()
     test_sizes_and_cameras();
     test_media_packets();
     test_stop_screen();
+    test_camera_state();
     test_builders();
     test_framer();
     if (failures) {

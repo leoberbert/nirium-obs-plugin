@@ -61,6 +61,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #define OPT_COLOR_MATRIX "color_matrix"
 #define OPT_ZOOM "zoom"
 #define OPT_CAMERA "camera"
+#define OPT_ZOOM_X "zoom_x"
+#define OPT_CTL_TORCH "ctl_torch"
+#define OPT_CTL_MIRROR "ctl_mirror"
+#define OPT_CTL_LOCK "ctl_lock"
 #define OPT_ACTIVE_DEV_ID "cur_dev_id"
 #define OPT_ACTIVE_DEV_IP "cur_dev_ip"
 #define OPT_ACTIVE_DEV_NAME "cur_dev_name"
@@ -124,6 +128,8 @@ struct Info {
     std::vector<std::string> cameras;
     uint32_t camera = 0;
     bool microphone = false;
+    bool cam_known = false;  // the phone has sent message 0x34 (an older app never does)
+    niriun::CameraState cam;
 };
 
 struct VideoJob {
@@ -698,6 +704,23 @@ bool NiriunSource::handle_packet(Session &s, niriun::Framer &framer, const std::
         break;
     }
 
+    case niriun::kMsgCameraState: {
+        niriun::CameraState c;
+        if (niriun::parse_camera_state(data, len, &c)) {
+            bool first_or_flags;
+            publish([&](Info &i) {
+                first_or_flags = !i.cam_known || i.cam.flags != c.flags || i.cam.zoom_max != c.zoom_max;
+                i.cam = c;
+                i.cam_known = true;
+            });
+            if (first_or_flags)  // zoom changes are too frequent to log
+                ilog("camera state: zoom %.2fx (%.2f..%.2f), torch %s, mirror %s, lock %s", c.zoom, c.zoom_min, c.zoom_max,
+                     c.torch_available() ? (c.torch() ? "on" : "off") : "n/a", c.mirror() ? "on" : "off",
+                     c.lock() ? "on" : "off");
+        }
+        break;
+    }
+
     case niriun::kMsgVideo: {
         niriun::VideoView v;
         if (!s.started || !niriun::parse_video(data, len, &v))
@@ -1144,19 +1167,31 @@ void niriun_deactivate(void *data)
 
 // ---- properties ------------------------------------------------------------------------------------------
 
+obs_property_t *find_prop(obs_properties_t *ppts, const char *group, const char *name);
+
 void apply_enabled(obs_properties_t *ppts, bool activated)
 {
     for (const char *name : {OPT_DEVICE_LIST, "refresh", OPT_WIFI_IP, OPT_APP_PORT}) {
-        obs_property_t *p = obs_properties_get(ppts, name);
+        obs_property_t *p = find_prop(ppts, "conn_group", name);
         if (p)
             obs_property_set_enabled(p, !activated);
     }
 }
 
-std::string status_text(NiriunSource *s)
+/** The four read-only lines at the top of the dialog; "-" where there is nothing to say yet. */
+struct StatusLines {
+    std::string state, device, stream, tally;
+};
+
+StatusLines status_lines(NiriunSource *s)
 {
+    StatusLines out;
+    out.device = out.stream = out.tally = "\xE2\x80\x94";
+    if (!s)
+        return out;
     Info info;
     std::string err;
+    Target target;
     {
         std::lock_guard<std::mutex> g(s->info_lock);
         info = s->info;
@@ -1164,23 +1199,46 @@ std::string status_text(NiriunSource *s)
     {
         std::lock_guard<std::mutex> g(s->cfg_lock);
         err = s->last_error;
+        target = s->target;
     }
 
-    char buf[512];
     if (!err.empty()) {
-        snprintf(buf, sizeof(buf), "%s", err.c_str());
+        out.state = err;
     } else if (!s->activated.load()) {
-        snprintf(buf, sizeof(buf), "%s", LOC("StatusIdle"));
+        out.state = LOC("StatusIdle");
     } else if (!info.connected) {
-        snprintf(buf, sizeof(buf), "%s", LOC(s->phone_busy.load() ? "StatusBusy" : info.linked ? "StatusLinked" : "StatusSearching"));
+        out.state = LOC(s->phone_busy.load() ? "StatusBusy" : info.linked ? "StatusLinked" : "StatusSearching");
     } else {
-        const char *tally = s->tally() == niriun::kTallyProgram ? LOC("TallyProgram")
-                            : s->tally() == niriun::kTallyPreview ? LOC("TallyPreview")
-                                                                  : LOC("TallyOff");
-        snprintf(buf, sizeof(buf), "%s: %s%s%s \xE2\x80\xA2 %s", LOC("StatusConnected"), info.phone.c_str(),
-                 info.stream.empty() ? "" : " \xE2\x80\xA2 ", info.stream.c_str(), tally);
+        out.state = LOC("StatusConnected");
+        out.device = info.phone;
+        out.device += target.type == DeviceType::ADB ? " \xE2\x80\xA2 USB" : " \xE2\x80\xA2 Wi-Fi";
+        if (target.type != DeviceType::ADB && !target.ip.empty())
+            out.device += " (" + target.ip + ")";
+        if (!info.stream.empty())
+            out.stream = info.stream;
+        out.tally = s->tally() == niriun::kTallyProgram ? LOC("TallyProgram")
+                    : s->tally() == niriun::kTallyPreview ? LOC("TallyPreview")
+                                                          : LOC("TallyOff");
     }
-    return buf;
+    return out;
+}
+
+/** A property that lives in one of the dialog's groups (they are nested one level, so look there explicitly). */
+obs_property_t *find_prop(obs_properties_t *ppts, const char *group, const char *name)
+{
+    obs_property_t *g = obs_properties_get(ppts, group);
+    obs_properties_t *inner = g ? obs_property_group_content(g) : nullptr;
+    return inner ? obs_properties_get(inner, name) : nullptr;
+}
+
+void fill_status(obs_properties_t *ppts, NiriunSource *s)
+{
+    const StatusLines l = status_lines(s);
+    const std::pair<const char *, const std::string *> rows[] = {
+        {"status", &l.state}, {"phone_info", &l.device}, {"stream_info", &l.stream}, {"tally_info", &l.tally}};
+    for (const auto &r : rows)
+        if (obs_property_t *p = find_prop(ppts, "conn_group", r.first))
+            obs_property_set_long_description(p, r.second->c_str());
 }
 
 /** The device combo box, rebuilt in place. */
@@ -1223,10 +1281,9 @@ void fill_devices(obs_property_t *list, NiriunSource *s, const std::string &sele
 void apply_activation_ui(obs_properties_t *ppts, NiriunSource *s, bool activated)
 {
     apply_enabled(ppts, activated);
-    if (obs_property_t *b = obs_properties_get(ppts, "activate"))
+    if (obs_property_t *b = find_prop(ppts, "conn_group", "activate"))
         obs_property_set_description(b, activated ? LOC("Deactivate") : LOC("Activate"));
-    if (obs_property_t *st = obs_properties_get(ppts, "status"))
-        obs_property_set_long_description(st, status_text(s).c_str());
+    fill_status(ppts, s);
 }
 
 bool refresh_clicked(obs_properties_t *ppts, obs_property_t *, void *data)
@@ -1242,7 +1299,7 @@ bool refresh_clicked(obs_properties_t *ppts, obs_property_t *, void *data)
         selected = obs_data_get_string(settings, OPT_DEVICE_LIST);
         obs_data_release(settings);
     }
-    if (obs_property_t *list = obs_properties_get(ppts, OPT_DEVICE_LIST))
+    if (obs_property_t *list = find_prop(ppts, "conn_group", OPT_DEVICE_LIST))
         fill_devices(list, s, selected);
     return true;
 }
@@ -1315,6 +1372,82 @@ bool torch_clicked(obs_properties_t *, obs_property_t *, void *data)
     return false;
 }
 
+// Back to the phone's 1x: the slider and the phone follow.
+bool zoom_reset_clicked(obs_properties_t *, obs_property_t *, void *data)
+{
+    NiriunSource *s = (NiriunSource *)data;
+    if (!s)
+        return false;
+    if (obs_data_t *settings = obs_source_get_settings(s->source)) {
+        obs_data_set_int(settings, OPT_ZOOM, 0);
+        {
+            std::lock_guard<std::mutex> g(s->info_lock);
+            if (s->info.cam_known) {
+                s->info.cam.zoom = s->info.cam.zoom_base();
+                obs_data_set_double(settings, OPT_ZOOM_X, s->info.cam.zoom);
+            }
+        }
+        obs_data_release(settings);
+    }
+    if (s->zoom.exchange(0) != 0)
+        s->post_control(niriun::kCtlZoom, 0);
+    return true;
+}
+
+// The phone told us its zoom range, so the slider shows the camera's own ratio (1.0x, 2.5x...) like the app does.
+bool zoom_x_changed(void *data, obs_properties_t *, obs_property_t *, obs_data_t *settings)
+{
+    NiriunSource *s = (NiriunSource *)data;
+    if (!s)
+        return false;
+    int percent;
+    {
+        std::lock_guard<std::mutex> g(s->info_lock);
+        if (!s->info.cam_known)
+            return false;
+        s->info.cam.zoom = (float)obs_data_get_double(settings, OPT_ZOOM_X);
+        percent = s->info.cam.zoom_percent();
+    }
+    obs_data_set_int(settings, OPT_ZOOM, percent);
+    if (percent != s->zoom.exchange(percent))
+        s->post_control(niriun::kCtlZoom, percent);
+    return false;
+}
+
+/**
+ * Torch, mirror and AE/AF lock are toggles on the phone. The check box shows the state the phone reported; flipping it
+ * sends one toggle and remembers the new state until the phone confirms with its own report.
+ */
+bool toggle_changed(NiriunSource *s, obs_data_t *settings, const char *key, niriun::CameraStateFlag flag, niriun::ControlId id)
+{
+    if (!s)
+        return false;
+    const bool wanted = obs_data_get_bool(settings, key);
+    {
+        std::lock_guard<std::mutex> g(s->info_lock);
+        if (!s->info.cam_known || wanted == ((s->info.cam.flags & flag) != 0))
+            return false;
+        s->info.cam.flags ^= flag;
+    }
+    s->post_control(id, 0);
+    return false;
+}
+
+bool torch_toggled(void *data, obs_properties_t *, obs_property_t *, obs_data_t *settings)
+{
+    return toggle_changed((NiriunSource *)data, settings, OPT_CTL_TORCH, niriun::kCamTorchOn, niriun::kCtlTorch);
+}
+
+bool mirror_toggled(void *data, obs_properties_t *, obs_property_t *, obs_data_t *settings)
+{
+    return toggle_changed((NiriunSource *)data, settings, OPT_CTL_MIRROR, niriun::kCamMirrorOn, niriun::kCtlMirror);
+}
+
+bool lock_toggled(void *data, obs_properties_t *, obs_property_t *, obs_data_t *settings)
+{
+    return toggle_changed((NiriunSource *)data, settings, OPT_CTL_LOCK, niriun::kCamLockOn, niriun::kCtlLockExposureFocus);
+}
+
 bool mirror_clicked(obs_properties_t *, obs_property_t *, void *data)
 {
     if (data)
@@ -1369,79 +1502,115 @@ obs_properties_t *niriun_properties(void *data)
 
     bool activated = false;
     std::string selected;
-    if (s) {
-        obs_data_t *settings = obs_source_get_settings(s->source);
+    obs_data_t *settings = s ? obs_source_get_settings(s->source) : nullptr;
+    if (settings) {
         activated = obs_data_get_bool(settings, OPT_IS_ACTIVATED);
         selected = obs_data_get_string(settings, OPT_DEVICE_LIST);
-        obs_data_release(settings);
     }
+    Info info;
+    if (s) {
+        std::lock_guard<std::mutex> g(s->info_lock);
+        info = s->info;
+    }
+    // What the dialog shows is what the phone really does, so the zoom callback has nothing to resend (and rounding
+    // the phone's zoom to a whole percent would otherwise nudge it every time the dialog opens).
+    if (s && info.cam_known)
+        s->zoom = info.cam.zoom_percent();
 
-    obs_property_t *p = obs_properties_add_text(ppts, "status", LOC("Status"), OBS_TEXT_INFO);
-    obs_property_set_long_description(p, s ? status_text(s).c_str() : "");
+    // ---- connection: what is connected, then how to reach it ----
+    obs_properties_t *conn = obs_properties_create();
+    obs_properties_add_text(conn, "status", LOC("Status"), OBS_TEXT_INFO);
+    obs_properties_add_text(conn, "phone_info", LOC("PhoneInfo"), OBS_TEXT_INFO);
+    obs_properties_add_text(conn, "stream_info", LOC("StreamInfo"), OBS_TEXT_INFO);
+    obs_properties_add_text(conn, "tally_info", LOC("TallyInfo"), OBS_TEXT_INFO);
 
-    // ---- device ----
-    p = obs_properties_add_list(ppts, OPT_DEVICE_LIST, LOC("Device"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+    obs_property_t *p = obs_properties_add_list(conn, OPT_DEVICE_LIST, LOC("Device"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
     fill_devices(p, s, selected);
-
-    obs_properties_add_button2(ppts, "refresh", LOC("Refresh"), refresh_clicked, s);
-    obs_properties_add_text(ppts, OPT_WIFI_IP, LOC("WifiIP"), OBS_TEXT_DEFAULT);
-    obs_properties_add_int(ppts, OPT_APP_PORT, LOC("Port"), 1, 65535, 1);
-    obs_properties_add_button2(ppts, "activate", activated ? LOC("Deactivate") : LOC("Activate"), activate_clicked, s);
+    obs_properties_add_button2(conn, "refresh", LOC("Refresh"), refresh_clicked, s);
+    obs_properties_add_text(conn, OPT_WIFI_IP, LOC("WifiIP"), OBS_TEXT_DEFAULT);
+    obs_properties_add_int(conn, OPT_APP_PORT, LOC("Port"), 1, 65535, 1);
+    obs_properties_add_button2(conn, "activate", activated ? LOC("Deactivate") : LOC("Activate"), activate_clicked, s);
+    obs_properties_add_group(ppts, "conn_group", LOC("GroupConnection"), OBS_GROUP_NORMAL, conn);
     apply_enabled(ppts, activated);
+    fill_status(ppts, s);
 
-    // ---- video ----
-    p = obs_properties_add_list(ppts, OPT_RESOLUTION, LOC("Resolution"), OBS_COMBO_TYPE_EDITABLE, OBS_COMBO_FORMAT_STRING);
+    // ---- video and audio ----
+    obs_properties_t *media = obs_properties_create();
+    p = obs_properties_add_list(media, OPT_RESOLUTION, LOC("Resolution"), OBS_COMBO_TYPE_EDITABLE, OBS_COMBO_FORMAT_STRING);
     for (const char *r : kResolutions)
         obs_property_list_add_string(p, r, r);
 
-    p = obs_properties_add_list(ppts, OPT_FPS, LOC("FrameRate"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+    p = obs_properties_add_list(media, OPT_FPS, LOC("FrameRate"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
     for (int f : kFrameRates) {
         char label[16];
         snprintf(label, sizeof(label), "%d", f);
         obs_property_list_add_int(p, label, f);
     }
 
-    p = obs_properties_add_list(ppts, OPT_VIDEO_FORMAT, LOC("VideoFormat"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+    p = obs_properties_add_list(media, OPT_VIDEO_FORMAT, LOC("VideoFormat"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
     obs_property_list_add_int(p, "AVC/H.264", 0);
     obs_property_list_add_int(p, "HEVC/H.265", 1);
-
-    p = obs_properties_add_list(ppts, OPT_COLOR_MATRIX, LOC("ColorMatrix"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-    obs_property_list_add_int(p, LOC("ColorAuto"), 0);
-    obs_property_list_add_int(p, "Rec. 601", 1);
-    obs_property_list_add_int(p, "Rec. 709", 2);
-
-    // ---- behaviour ----
-    obs_properties_add_bool(ppts, OPT_ENABLE_AUDIO, LOC("EnableAudio"));
-    obs_properties_add_bool(ppts, OPT_SEND_TALLY, LOC("SendTally"));
-    obs_properties_add_bool(ppts, OPT_DEACTIVATE_WNS, LOC("DeactivateWhenNotShowing"));
-    p = obs_properties_add_bool(ppts, OPT_UNBUFFERED, LOC("LatencyToggle"));
-    obs_property_set_long_description(p, LOC("LatencyToolTip"));
-    obs_properties_add_bool(ppts, OPT_HW_ACCEL, LOC("AllowHWAccel"));
+    obs_properties_add_bool(media, OPT_ENABLE_AUDIO, LOC("EnableAudio"));
+    obs_properties_add_group(ppts, "media_group", LOC("GroupMedia"), OBS_GROUP_NORMAL, media);
 
     // ---- camera controls (sent to the phone while connected) ----
     obs_properties_t *cam = obs_properties_create();
     p = obs_properties_add_list(cam, OPT_CAMERA, LOC("Camera"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-    if (s) {
-        Info info;
-        {
-            std::lock_guard<std::mutex> g(s->info_lock);
-            info = s->info;
-        }
-        for (size_t i = 0; i < info.cameras.size(); i++)
-            obs_property_list_add_int(p, info.cameras[i].c_str(), (long long)i);
-        obs_data_t *settings = obs_source_get_settings(s->source);
+    for (size_t i = 0; i < info.cameras.size(); i++)
+        obs_property_list_add_int(p, info.cameras[i].c_str(), (long long)i);
+    if (settings)
         obs_data_set_int(settings, OPT_CAMERA, info.camera);
-        obs_data_release(settings);
-    }
     obs_property_set_modified_callback2(p, camera_changed, s);
 
-    p = obs_properties_add_int_slider(cam, OPT_ZOOM, LOC("Zoom"), 0, 100, 1);
-    obs_property_set_modified_callback2(p, zoom_changed, s);
-    obs_properties_add_button2(cam, "torch", LOC("Torch"), torch_clicked, s);
-    obs_properties_add_button2(cam, "mirror", LOC("Mirror"), mirror_clicked, s);
-    obs_properties_add_button2(cam, "lock", LOC("LockFocus"), lock_clicked, s);
+    if (info.cam_known) {
+        // The phone reported its state: real zoom ratio, and check boxes that show what the camera is doing now.
+        if (settings) {
+            obs_data_set_double(settings, OPT_ZOOM_X, info.cam.zoom);
+            obs_data_set_int(settings, OPT_ZOOM, info.cam.zoom_percent());
+            obs_data_set_bool(settings, OPT_CTL_TORCH, info.cam.torch());
+            obs_data_set_bool(settings, OPT_CTL_MIRROR, info.cam.mirror());
+            obs_data_set_bool(settings, OPT_CTL_LOCK, info.cam.lock());
+        }
+        const bool can_zoom = info.cam.zoom_max > info.cam.zoom_base();
+        p = obs_properties_add_float_slider(cam, OPT_ZOOM_X, LOC("Zoom"), info.cam.zoom_base(),
+                                            can_zoom ? info.cam.zoom_max : info.cam.zoom_base() + 0.1, 0.1);
+        obs_property_float_set_suffix(p, "\xC3\x97");
+        obs_property_set_enabled(p, can_zoom);
+        obs_property_set_modified_callback2(p, zoom_x_changed, s);
+        obs_properties_add_button2(cam, "zoom_reset", LOC("ZoomReset"), zoom_reset_clicked, s);
+        p = obs_properties_add_bool(cam, OPT_CTL_TORCH, LOC("Torch"));
+        obs_property_set_enabled(p, info.cam.torch_available());
+        obs_property_set_modified_callback2(p, torch_toggled, s);
+        p = obs_properties_add_bool(cam, OPT_CTL_MIRROR, LOC("Mirror"));
+        obs_property_set_modified_callback2(p, mirror_toggled, s);
+        p = obs_properties_add_bool(cam, OPT_CTL_LOCK, LOC("LockFocus"));
+        obs_property_set_modified_callback2(p, lock_toggled, s);
+    } else {
+        // No state from the phone (not connected, or an older app): zoom as a percentage and plain buttons.
+        p = obs_properties_add_int_slider(cam, OPT_ZOOM, LOC("ZoomPercent"), 0, 100, 1);
+        obs_property_set_modified_callback2(p, zoom_changed, s);
+        obs_properties_add_button2(cam, "zoom_reset", LOC("ZoomReset"), zoom_reset_clicked, s);
+        obs_properties_add_button2(cam, "torch", LOC("TorchButton"), torch_clicked, s);
+        obs_properties_add_button2(cam, "mirror", LOC("MirrorButton"), mirror_clicked, s);
+        obs_properties_add_button2(cam, "lock", LOC("LockFocusButton"), lock_clicked, s);
+    }
     obs_properties_add_group(ppts, "camera_group", LOC("CameraControls"), OBS_GROUP_NORMAL, cam);
 
+    // ---- advanced ----
+    obs_properties_t *adv = obs_properties_create();
+    p = obs_properties_add_list(adv, OPT_COLOR_MATRIX, LOC("ColorMatrix"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+    obs_property_list_add_int(p, LOC("ColorAuto"), 0);
+    obs_property_list_add_int(p, "Rec. 601", 1);
+    obs_property_list_add_int(p, "Rec. 709", 2);
+    obs_properties_add_bool(adv, OPT_SEND_TALLY, LOC("SendTally"));
+    obs_properties_add_bool(adv, OPT_DEACTIVATE_WNS, LOC("DeactivateWhenNotShowing"));
+    p = obs_properties_add_bool(adv, OPT_UNBUFFERED, LOC("LatencyToggle"));
+    obs_property_set_long_description(p, LOC("LatencyToolTip"));
+    obs_properties_add_bool(adv, OPT_HW_ACCEL, LOC("AllowHWAccel"));
+    obs_properties_add_group(ppts, "advanced_group", LOC("GroupAdvanced"), OBS_GROUP_NORMAL, adv);
+
+    if (settings)
+        obs_data_release(settings);
     return ppts;
 }
 
