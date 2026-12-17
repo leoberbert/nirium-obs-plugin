@@ -203,7 +203,7 @@ Para remover: apague os arquivos que você copiou (`niriun-obs.so` e a pasta `ni
 | **Resolução / Taxa de quadros** | O que o celular codifica (de 640×360 a 3840×2160, 24/30/60 fps) |
 | **Formato de vídeo** | H.264 (padrão) ou HEVC |
 | **Matriz de cor** | Auto, Rec. 601 ou Rec. 709, se as cores parecerem erradas |
-| **Ativar áudio** | Recebe o microfone do celular |
+| **Usar este celular como microfone global** | Mantém o microfone deste celular ao trocar de câmera ou de cena |
 | **Enviar tally ao celular** | Liga ou desliga a borda NO AR / preview |
 | **Desconectar quando a fonte não estiver visível** | Economiza bateria do celular |
 | **Latência ultrabaixa** | Sem buffer no OBS (padrão); desligue para saída mais suave |
@@ -211,6 +211,10 @@ Para remover: apague os arquivos que você copiou (`niriun-obs.so` e a pasta `ni
 | **Controles da câmera** | Câmera, zoom, lanterna, espelho, travar exposição e foco |
 
 Qualquer mudança que afete o vídeo reconecta sozinha. Se o celular sumir, o plugin continua tentando.
+
+**Um microfone para várias cenas:** o primeiro celular que você ativa vira o **Microfone Niriun** no mixer. Os demais enviam apenas imagem. Para escolher outro celular, abra **Vídeo e áudio → Usar este celular como microfone global** nas propriedades dele. O OBS salva a escolha na coleção de cenas e precisa de uma entrada Mic/Auxiliar livre; nenhum microfone existente é substituído.
+
+No mixer, abra **Microfone Niriun → Propriedades → Dispositivo** para escolher uma das fontes Niriun ou **Nenhum**. A escolha fica salva mesmo se o celular desconectar; o OBS não troca para outro automaticamente. O tally indica a câmera no ar, não o microfone.
 
 ---
 
@@ -264,7 +268,7 @@ O workflow [`release.yml`](.github/workflows/release.yml) é **manual** e public
 
 O workflow confere a tag, roda o CI, compila e publica. Detalhes em [`docs/ci-cd.md`](docs/ci-cd.md). O [`ci.yml`](.github/workflows/ci.yml) compila e testa a cada push na `master` e em pull requests.
 
-Para gerar o instalador na sua máquina: instale o [Inno Setup 6](https://jrsoftware.org/isinfo.php), rode `cmake --install build --config RelWithDebInfo --prefix dist` e depois execute `iscc /DAppVersion=0.2.0 installer\niriun-obs.iss`. O resultado fica em `dist-installer\`.
+Para gerar o instalador na sua máquina: instale o [Inno Setup 6](https://jrsoftware.org/isinfo.php), rode `cmake --install build --config RelWithDebInfo --prefix dist` e depois execute `iscc /DAppVersion=0.3.0 installer\niriun-obs.iss`. O resultado fica em `dist-installer\`.
 
 ---
 

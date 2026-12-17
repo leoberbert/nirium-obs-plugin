@@ -17,6 +17,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 #include "source.h"
 
+#include <obs-frontend-api.h>
+
 #include <util/platform.h>
 
 #include <stdio.h>
@@ -53,7 +55,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #define OPT_FPS "fps"
 #define OPT_VIDEO_FORMAT "video_format"
 #define OPT_IS_ACTIVATED "activated"
-#define OPT_ENABLE_AUDIO "enable_audio"
 #define OPT_HW_ACCEL "allow_hw_accel"
 #define OPT_UNBUFFERED "unbuffered_output"
 #define OPT_DEACTIVATE_WNS "deactivate_wns"
@@ -89,6 +90,99 @@ constexpr int kBusyRetryMs = 3000;
 
 const char *const kResolutions[] = {"640x360", "640x480", "1280x720", "1920x1080", "2560x1440", "3840x2160"};
 const int kFrameRates[] = {24, 30, 60};
+
+// OBS saves these Mic/Aux channels with each scene collection and marks them Global in the mixer.
+constexpr uint32_t kFirstMicChannel = 3;
+constexpr uint32_t kLastMicChannel = 6;
+constexpr char kGlobalMicId[] = "niriun_global_microphone";
+constexpr char kCameraUuid[] = "camera_uuid";
+
+using SourceRef = std::unique_ptr<obs_source_t, decltype(&obs_source_release)>;
+
+struct GlobalMic {
+    obs_weak_source_t *weak;
+    std::string camera_uuid;
+};
+
+std::mutex g_global_mic_lock;
+GlobalMic *g_global_mic = nullptr;
+
+void global_mic_update(void *data, obs_data_t *settings)
+{
+    std::lock_guard<std::mutex> lock(g_global_mic_lock);
+    static_cast<GlobalMic *>(data)->camera_uuid = obs_data_get_string(settings, kCameraUuid);
+}
+
+void *global_mic_create(obs_data_t *settings, obs_source_t *source)
+{
+    return new GlobalMic{obs_source_get_weak_source(source), obs_data_get_string(settings, kCameraUuid)};
+}
+
+obs_properties_t *global_mic_properties(void *data)
+{
+    auto *mic = static_cast<GlobalMic *>(data);
+    std::string selected;
+    if (mic) {
+        std::lock_guard<std::mutex> lock(g_global_mic_lock);
+        selected = mic->camera_uuid;
+    }
+
+    auto *props = obs_properties_create();
+    auto *list = obs_properties_add_list(props, kCameraUuid, LOC("Device"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+    obs_property_list_add_string(list, LOC("GlobalMicNone"), "");
+    struct Choices {
+        obs_property_t *list;
+        const std::string &selected;
+        bool found = false;
+    } choices{list, selected};
+
+    obs_enum_sources([](void *arg, obs_source_t *source) {
+        if (strcmp(obs_source_get_id(source), "niriun_source") != 0 || obs_source_removed(source))
+            return true;
+        auto &c = *static_cast<Choices *>(arg);
+        const char *uuid = obs_source_get_uuid(source);
+        obs_property_list_add_string(c.list, obs_source_get_name(source), uuid);
+        c.found |= c.selected == uuid;
+        return true;
+    }, &choices);
+    if (!selected.empty() && !choices.found) {
+        const size_t index = obs_property_list_add_string(list, LOC("GlobalMicMissingDevice"), selected.c_str());
+        obs_property_list_item_disable(list, index, true);
+    }
+    return props;
+}
+
+void global_mic_activate(void *data)
+{
+    std::lock_guard<std::mutex> lock(g_global_mic_lock);
+    g_global_mic = static_cast<GlobalMic *>(data);
+}
+
+void global_mic_deactivate(void *data)
+{
+    std::lock_guard<std::mutex> lock(g_global_mic_lock);
+    if (g_global_mic == data)
+        g_global_mic = nullptr;
+}
+
+void global_mic_destroy(void *data)
+{
+    auto *mic = static_cast<GlobalMic *>(data);
+    global_mic_deactivate(mic);
+    obs_weak_source_release(mic->weak);
+    delete mic;
+}
+
+// A weak reference avoids keeping the OBS channel alive after removal and avoids re-entering OBS with the lock held.
+bool routes_to_global_mic(obs_source_t *camera, SourceRef *destination = nullptr)
+{
+    std::lock_guard<std::mutex> lock(g_global_mic_lock);
+    if (!g_global_mic || g_global_mic->camera_uuid != obs_source_get_uuid(camera))
+        return false;
+    if (destination)
+        destination->reset(obs_weak_source_get_source(g_global_mic->weak));
+    return true;
+}
 
 enum class DeviceType : int { NONE = 0, WIFI_MANUAL = 1, DISCOVERED = 2, ADB = 3 };
 
@@ -194,7 +288,6 @@ struct NiriunSource {
     std::atomic<bool> activated{false};
     std::atomic<bool> showing{false};
     std::atomic<bool> deactivate_wns{false};
-    std::atomic<bool> enable_audio{true};
     std::atomic<bool> use_hw{true};
     std::atomic<bool> send_tally{true};
     std::atomic<bool> hevc{false};
@@ -226,7 +319,7 @@ struct NiriunSource {
     StartParams params() const
     {
         StartParams p;
-        p.audio = enable_audio.load();
+        p.audio = routes_to_global_mic(source);
         p.hevc = hevc.load();
         p.hw = use_hw.load();
         p.width = width.load();
@@ -237,7 +330,7 @@ struct NiriunSource {
 
     bool should_connect()
     {
-        if (!activated.load() || (deactivate_wns.load() && !showing.load()))
+        if (!activated.load() || (deactivate_wns.load() && !showing.load() && !routes_to_global_mic(source)))
             return false;
         std::lock_guard<std::mutex> g(cfg_lock);
         return target.type != DeviceType::NONE;
@@ -401,7 +494,7 @@ bool claim_device(NiriunSource *self, const Target &t, bool takeover, std::strin
     }
 
     NiriunSource *other = found->second;
-    if (!takeover || other->on_program.load()) {
+    if (!takeover || other->on_program.load() || routes_to_global_mic(other->source)) {
         *holder = obs_source_get_name(other->source);
         return false;
     }
@@ -740,7 +833,10 @@ bool NiriunSource::handle_packet(Session &s, niriun::Framer &framer, const std::
     case niriun::kMsgAudio: {
         const uint8_t *payload;
         size_t size;
-        if (!s.started || !enable_audio.load() || !niriun::parse_audio(data, len, &payload, &size))
+        if (!s.started || !niriun::parse_audio(data, len, &payload, &size))
+            break;
+        SourceRef mic(nullptr, obs_source_release);
+        if (!routes_to_global_mic(source, &mic) || !mic)
             break;
         if (!s.audio_ready) {
             if (!s.audio.init_opus())
@@ -750,7 +846,7 @@ bool NiriunSource::handle_packet(Session &s, niriun::Framer &framer, const std::
         bool got = false;
         if (s.audio.decode_audio(payload, size, &s.aframe, &got) && got) {
             s.aframe.timestamp = os_gettime_ns();
-            obs_source_output_audio(source, &s.aframe);
+            obs_source_output_audio(mic.get(), &s.aframe);
         }
         break;
     }
@@ -913,7 +1009,6 @@ void NiriunSource::run_session(socket_t sock, const StartParams &sp)
         obs_source_output_video2(source, NULL);
         stop_card_shown = false;
     }
-    obs_source_output_audio(source, NULL);
     publish([](Info &i) {
         Info keep;
         keep.phone = i.phone;
@@ -1023,7 +1118,6 @@ bool make_target(obs_data_t *settings, const std::string &id, Target *out, std::
 /** Copies the persisted state into the live source. Used by create and update. */
 void load_settings(NiriunSource *s, obs_data_t *settings)
 {
-    s->enable_audio = obs_data_get_bool(settings, OPT_ENABLE_AUDIO);
     s->use_hw = obs_data_get_bool(settings, OPT_HW_ACCEL);
     s->send_tally = obs_data_get_bool(settings, OPT_SEND_TALLY);
     s->deactivate_wns = obs_data_get_bool(settings, OPT_DEACTIVATE_WNS);
@@ -1122,7 +1216,6 @@ void niriun_defaults(obs_data_t *settings)
     obs_data_set_default_int(settings, OPT_FPS, 30);
     obs_data_set_default_int(settings, OPT_VIDEO_FORMAT, 0);
     obs_data_set_default_bool(settings, OPT_IS_ACTIVATED, false);
-    obs_data_set_default_bool(settings, OPT_ENABLE_AUDIO, true);
     obs_data_set_default_bool(settings, OPT_HW_ACCEL, true);
     obs_data_set_default_bool(settings, OPT_UNBUFFERED, true);
     obs_data_set_default_bool(settings, OPT_DEACTIVATE_WNS, false);
@@ -1168,6 +1261,8 @@ void niriun_deactivate(void *data)
 // ---- properties ------------------------------------------------------------------------------------------
 
 obs_property_t *find_prop(obs_properties_t *ppts, const char *group, const char *name);
+void apply_global_mic(NiriunSource *s, bool use_this_phone, bool replace);
+void fill_global_mic_properties(obs_properties_t *media, NiriunSource *s);
 
 void apply_enabled(obs_properties_t *ppts, bool activated)
 {
@@ -1358,6 +1453,11 @@ bool activate_clicked(obs_properties_t *ppts, obs_property_t *, void *data)
         std::lock_guard<std::mutex> g(s->cfg_lock);
         s->target = t;
     }
+    // First explicit activation selects the microphone if none is configured; later cameras never take it over.
+    obs_queue_task(OBS_TASK_UI, [](void *arg) {
+        apply_global_mic(static_cast<NiriunSource *>(arg), true, false);
+    }, s, true);
+    fill_global_mic_properties(obs_property_group_content(obs_properties_get(ppts, "media_group")), s);
     s->activated = true;
     s->wake.set();
     ilog("activated: type=%d id=%s ip=%s port=%d", (int)t.type, t.id.c_str(), t.ip.c_str(), t.port);
@@ -1495,6 +1595,137 @@ bool camera_changed(void *data, obs_properties_t *, obs_property_t *, obs_data_t
     return false;
 }
 
+struct MicSlot {
+    uint32_t channel = 0;
+    SourceRef mic{nullptr, obs_source_release};
+};
+
+MicSlot find_mic_slot()
+{
+    MicSlot slot;
+    for (uint32_t channel = kFirstMicChannel; channel <= kLastMicChannel; ++channel) {
+        SourceRef source(obs_get_output_source(channel), obs_source_release);
+        if (!source) {
+            if (!slot.channel)
+                slot.channel = channel;
+        } else if (strcmp(obs_source_get_id(source.get()), kGlobalMicId) == 0) {
+            return {channel, std::move(source)};
+        }
+    }
+    return slot;
+}
+
+void remove_global_mic(const MicSlot &slot)
+{
+    if (void *mic = obs_obj_get_data(slot.mic.get()))
+        global_mic_deactivate(mic);
+    obs_set_output_source(slot.channel, nullptr);
+    obs_source_remove(slot.mic.get());
+    obs_frontend_save();
+}
+
+void clean_up_global_mic()
+{
+    const auto slot = find_mic_slot();
+    if (!slot.mic)
+        return;
+
+    auto *settings = obs_source_get_settings(slot.mic.get());
+    const char *uuid = obs_data_get_string(settings, kCameraUuid);
+    bool keep = false;
+    if (*uuid) {
+        SourceRef camera(obs_get_source_by_uuid(uuid), obs_source_release);
+        keep = camera && !obs_source_removed(camera.get()) && strcmp(obs_source_get_id(camera.get()), "niriun_source") == 0;
+    } else {
+        // Keep an explicit "None" choice while there's still a Niriun camera to choose from.
+        obs_enum_sources([](void *arg, obs_source_t *source) {
+            if (strcmp(obs_source_get_id(source), "niriun_source") != 0 || obs_source_removed(source))
+                return true;
+            *static_cast<bool *>(arg) = true;
+            return false;
+        }, &keep);
+    }
+    obs_data_release(settings);
+    if (!keep)
+        remove_global_mic(slot);
+}
+
+void niriun_source_removed(void *, calldata_t *params)
+{
+    auto *source = static_cast<obs_source_t *>(calldata_ptr(params, "source"));
+    if (source && strcmp(obs_source_get_id(source), "niriun_source") == 0) {
+        // Defer changing output channels until OBS has finished removing the source.
+        obs_queue_task(OBS_TASK_UI, [](void *) { clean_up_global_mic(); }, nullptr, false);
+    }
+}
+
+void fill_global_mic_properties(obs_properties_t *media, NiriunSource *s)
+{
+    auto slot = find_mic_slot();
+    std::string status = LOC(slot.channel ? "GlobalMicOff" : "GlobalMicNoSlot");
+    bool selected = false;
+    if (slot.mic) {
+        obs_data_t *settings = obs_source_get_settings(slot.mic.get());
+        const char *uuid = obs_data_get_string(settings, kCameraUuid);
+        SourceRef camera(*uuid ? obs_get_source_by_uuid(uuid) : nullptr, obs_source_release);
+        selected = s && camera.get() == s->source;
+        if (camera)
+            status = message_with_source(LOC("GlobalMicSelected"), obs_source_get_name(camera.get()));
+        else
+            status = LOC(*uuid ? "GlobalMicMissing" : "GlobalMicOff");
+        obs_data_release(settings);
+    }
+    obs_property_set_long_description(obs_properties_get(media, "global_mic_status"), status.c_str());
+    obs_property_set_enabled(obs_properties_get(media, "global_mic_select"), s && slot.channel && !selected);
+    obs_property_set_enabled(obs_properties_get(media, "global_mic_remove"), slot.mic != nullptr);
+}
+
+void apply_global_mic(NiriunSource *s, bool use_this_phone, bool replace)
+{
+    auto slot = find_mic_slot();
+    if (!slot.channel || (!replace && slot.mic))
+        return;
+
+    if (use_this_phone) {
+        obs_data_t *settings = obs_data_create();
+        obs_data_set_string(settings, kCameraUuid, obs_source_get_uuid(s->source));
+        if (slot.mic) {
+            obs_source_update(slot.mic.get(), settings);
+        } else {
+            slot.mic.reset(obs_source_create(kGlobalMicId, LOC("GlobalMicSource"), settings, nullptr));
+            if (slot.mic) {
+                obs_set_output_source(slot.channel, slot.mic.get());
+                // OBS delivers activation on a later tick; bind now so the first START already contains audio.
+                if (void *mic = obs_obj_get_data(slot.mic.get()))
+                    global_mic_activate(mic);
+            }
+        }
+        obs_data_release(settings);
+        s->wake.set();
+        obs_frontend_save();
+    } else if (slot.mic) {
+        remove_global_mic(slot);
+    }
+}
+
+bool global_mic_clicked(obs_properties_t *ppts, obs_property_t *property, void *data)
+{
+    auto *s = static_cast<NiriunSource *>(data);
+    if (!s)
+        return false;
+    struct Change {
+        NiriunSource *source;
+        bool select;
+    } change{s, strcmp(obs_property_name(property), "global_mic_select") == 0};
+    // Slots are shared with OBS settings; serialize the free-slot check and assignment with the frontend.
+    obs_queue_task(OBS_TASK_UI, [](void *arg) {
+        const auto &c = *static_cast<Change *>(arg);
+        apply_global_mic(c.source, c.select, true);
+    }, &change, true);
+    fill_global_mic_properties(obs_property_group_content(obs_properties_get(ppts, "media_group")), s);
+    return true;
+}
+
 obs_properties_t *niriun_properties(void *data)
 {
     NiriunSource *s = (NiriunSource *)data;
@@ -1550,7 +1781,10 @@ obs_properties_t *niriun_properties(void *data)
     p = obs_properties_add_list(media, OPT_VIDEO_FORMAT, LOC("VideoFormat"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
     obs_property_list_add_int(p, "AVC/H.264", 0);
     obs_property_list_add_int(p, "HEVC/H.265", 1);
-    obs_properties_add_bool(media, OPT_ENABLE_AUDIO, LOC("EnableAudio"));
+    obs_properties_add_text(media, "global_mic_status", LOC("GlobalMicStatus"), OBS_TEXT_INFO);
+    obs_properties_add_button2(media, "global_mic_select", LOC("GlobalMicSelect"), global_mic_clicked, s);
+    obs_properties_add_button2(media, "global_mic_remove", LOC("GlobalMicRemove"), global_mic_clicked, s);
+    fill_global_mic_properties(media, s);
     obs_properties_add_group(ppts, "media_group", LOC("GroupMedia"), OBS_GROUP_NORMAL, media);
 
     // ---- camera controls (sent to the phone while connected) ----
@@ -1622,7 +1856,7 @@ void register_niriun_source(void)
     memset(&info, 0, sizeof(info));
     info.id = "niriun_source";
     info.type = OBS_SOURCE_TYPE_INPUT;
-    info.output_flags = OBS_SOURCE_DO_NOT_DUPLICATE | OBS_SOURCE_AUDIO | OBS_SOURCE_ASYNC_VIDEO;
+    info.output_flags = OBS_SOURCE_DO_NOT_DUPLICATE | OBS_SOURCE_ASYNC_VIDEO;
     info.icon_type = OBS_ICON_TYPE_CAMERA;
     info.get_name = niriun_name;
     info.create = niriun_create;
@@ -1635,10 +1869,33 @@ void register_niriun_source(void)
     info.activate = niriun_activate;
     info.deactivate = niriun_deactivate;
     obs_register_source(&info);
+
+    static struct obs_source_info mic;
+    mic.id = kGlobalMicId;
+    mic.type = OBS_SOURCE_TYPE_INPUT;
+    mic.output_flags = OBS_SOURCE_AUDIO | OBS_SOURCE_DO_NOT_DUPLICATE | OBS_SOURCE_CAP_DISABLED;
+    mic.icon_type = OBS_ICON_TYPE_AUDIO_INPUT;
+    mic.get_name = [](void *) { return LOC("GlobalMicSource"); };
+    mic.create = global_mic_create;
+    mic.destroy = global_mic_destroy;
+    mic.update = global_mic_update;
+    mic.get_properties = global_mic_properties;
+    mic.activate = global_mic_activate;
+    mic.deactivate = global_mic_deactivate;
+    obs_register_source(&mic);
+    signal_handler_connect(obs_get_signal_handler(), "source_remove", niriun_source_removed, nullptr);
+    signal_handler_connect(obs_get_signal_handler(), "source_destroy", niriun_source_removed, nullptr);
+}
+
+void niriun_clean_up_global_mic()
+{
+    clean_up_global_mic();
 }
 
 void niriun_source_shutdown(void)
 {
+    signal_handler_disconnect(obs_get_signal_handler(), "source_remove", niriun_source_removed, nullptr);
+    signal_handler_disconnect(obs_get_signal_handler(), "source_destroy", niriun_source_removed, nullptr);
     if (g_warmup.joinable())
         g_warmup.join();
     Discovery::instance().stop();

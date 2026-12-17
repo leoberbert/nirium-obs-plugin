@@ -60,7 +60,7 @@ function launchObs(obsDir, outDir) {
   fs.rmSync(path.join(config, '.sentinel'), { recursive: true, force: true });
 
   const log = fs.createWriteStream(path.join(outDir, 'obs-stdout.txt'));
-  const proc = spawn(path.join(obsDir, 'bin', '64bit', 'obs64.exe'), ['--portable', '--disable-updater', '--disable-shutdown-check'], {
+  const proc = spawn(path.join(obsDir, 'bin', '64bit', 'obs64.exe'), ['--portable', '--multi', '--disable-updater', '--disable-shutdown-check'], {
     cwd: path.join(obsDir, 'bin', '64bit'),
     stdio: ['ignore', 'pipe', 'pipe'],
   });

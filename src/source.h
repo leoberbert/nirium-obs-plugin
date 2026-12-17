@@ -8,6 +8,7 @@
 
 /** Registers the "niriun_source" OBS source. */
 void register_niriun_source(void);
+void niriun_clean_up_global_mic();
 
 /** Stops the background helpers started by the first source. Call from obs_module_unload. */
 void niriun_source_shutdown(void);
