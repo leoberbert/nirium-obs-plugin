@@ -57,10 +57,11 @@ async function main() {
       inputName: 'Niriun1',
       inputKind: 'niriun_source',
       sceneItemEnabled: true,
-      inputSettings: { device_list: 'wifi_manual', wifi_ip: '127.0.0.1', app_port: 4699, cur_dev_type: 1, cur_dev_ip: '127.0.0.1', cur_dev_name: '127.0.0.1', activated: true },
+      inputSettings: { device_list: 'wifi_manual', wifi_ip: '127.0.0.1', app_port: 4699 },
     });
 
     // ---- 2. connection, START, tally ----------------------------------------------------------------------
+    await obs.request('PressInputPropertiesButton', { inputName: 'Niriun1', propertyName: 'activate' });
     check('plugin connected to the phone', !!(await sim.waitEvent('connected', () => true, 15000, created)));
     const start = await sim.waitEvent('start', () => true, 15000, created);
     check('START requested 1920x1080 @30 H.264 with audio', !!start && start.width === 1920 && start.height === 1080 && start.fps === 30 && start.codec === 1 && start.audio === true, JSON.stringify(start));
@@ -73,7 +74,8 @@ async function main() {
     check('decoded video is not blank', size > 20000, `png base64 ${size} bytes`);
     const acks = sim.count('ack');
     check('plugin acknowledges video packets', acks > 30, `${acks} acks`);
-    const peak = obs.meters['Niriun1'] || 0;
+    const global = (await obs.request('GetInputList')).inputs.find((i) => i.inputKind === 'niriun_global_microphone');
+    const peak = global ? obs.meters[global.inputName] || 0 : 0;
     check('Opus audio reaches OBS (non-silent meter)', peak > 0.01, `peak ${peak.toFixed(3)}`);
 
     // ---- 4. lists --------------------------------------------------------------------------------------------

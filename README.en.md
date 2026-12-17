@@ -25,9 +25,11 @@ Portuguese (main documentation): [README.md](README.md).
 4. The phone's border turns **magenta** while the source is on the program output and **amber** when it is in the preview
    (Studio Mode), and the app asks for a double confirmation before stopping while you are live.
 
-Properties: resolution, frame rate, H.264/HEVC, audio on/off, color matrix, hardware decoding, low-latency (unbuffered)
+Properties: resolution, frame rate, H.264/HEVC, global microphone, color matrix, hardware decoding, low-latency (unbuffered)
 output, "disconnect when not showing", and remote camera controls (camera, zoom, torch, mirror, lock exposure/focus).
 Every change that affects the stream reconnects automatically; if the phone goes away the plugin keeps trying.
+
+The first phone you activate becomes the **Niriun Microphone** in the global mixer. Other phones send video only. Open **Niriun Microphone → Properties → Device** in the mixer to choose another Niriun source or **None**. OBS saves the choice in the scene collection and uses a free Mic/Aux slot without replacing existing devices. Video tally follows the camera, not the global microphone.
 
 ### How the phone is found
 

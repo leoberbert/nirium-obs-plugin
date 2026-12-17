@@ -77,7 +77,7 @@ async function main() {
     let mA = simA.mark();
     await make('Live', 'CamA', UUID_A, ipA, 4599, false);
     await press('CamA');
-    check('phone A streams (START received)', !!(await simA.waitEvent('start', () => true, 15000, mA)));
+    check('first activation defaults to global audio from A', !!(await simA.waitEvent('start', (e) => e.audio, 15000, mA)));
     check('phone A gets tally = program', !!(await simA.waitEvent('tally', (e) => e.state === 'program', 8000, mA)));
     await sleep(2000);
 
@@ -85,7 +85,7 @@ async function main() {
     const mB = simB.mark();
     await make('Live', 'CamB', UUID_B, ipB, 4799, false);
     await press('CamB');
-    check('phone B streams while A is on air (START received)', !!(await simB.waitEvent('start', () => true, 15000, mB)));
+    check('B starts with video only without replacing A', !!(await simB.waitEvent('start', (e) => !e.audio, 15000, mB)));
     check('phone B gets tally = program', !!(await simB.waitEvent('tally', (e) => e.state === 'program', 8000, mB)));
     await sleep(2500);
     check('phone A was not interrupted by adding B', simA.count('disconnected') === 0 && simA.count('ack') > acksBefore + 20,
@@ -95,6 +95,10 @@ async function main() {
 
     // ---- 2. one phone, two sources --------------------------------------------------------------------------
     mA = simA.mark();
+    await obs.request('PressInputPropertiesButton', { inputName: 'CamA', propertyName: 'global_mic_remove' });
+    if (!(await simA.waitEvent('start', (e) => !e.audio, 15000, mA))) throw new Error('A did not resume as video only');
+    const disconnectionsBeforeTakeover = simA.count('disconnected');
+    mA = simA.mark();
     await make('Spare', 'CamA2', UUID_A, ipA, 4599, true);
     await sleep(3500);
     check('a saved activated source does not take phone A from the one using it', !(await isActivated('CamA2')) && (await isActivated('CamA')));
@@ -103,7 +107,7 @@ async function main() {
 
     await press('CamA2');
     await sleep(2500);
-    check('Activate does not take the phone from a source that is on air', !(await isActivated('CamA2')) && (await isActivated('CamA')) && simA.count('disconnected') === 0);
+    check('Activate does not take the phone from a source that is on air', !(await isActivated('CamA2')) && (await isActivated('CamA')) && simA.count('disconnected') === disconnectionsBeforeTakeover);
 
     // Off air: the Live scene (CamA and CamB) leaves the program; CamB must stay connected.
     await obs.request('SetCurrentProgramScene', { sceneName: 'Backup' });
@@ -118,6 +122,53 @@ async function main() {
       `${simA.count('connected') - connectedBefore} new connections`);
     check('phone B stayed connected through all of it', simB.count('disconnected') === 0);
     check('CamA2 shows a picture', (await obs.screenshot('CamA2', path.join(OUT, 'multi-A2.png'))) > 15000);
+
+    // One global mic from A, even after cutting to a scene with only B.
+    const mic = (inputName, propertyName) => obs.request('PressInputPropertiesButton', { inputName, propertyName });
+    const set = (inputName, inputSettings) => obs.request('SetInputSettings', { inputName, inputSettings });
+    const findGlobal = async () => (await obs.request('GetInputList')).inputs.find((i) => i.inputKind === 'niriun_global_microphone');
+    await obs.request('SetCurrentProgramScene', { sceneName: 'Spare' });
+    const global = (await findGlobal()).inputName;
+    obs.meters.CamA2 = 0;
+    obs.meters[global] = 0;
+    check('A routes its audio only to the global channel',
+      !!(await waitFor(() => obs.meters[global] > 0.01, 5000)) && !(obs.meters.CamA2 > 0.01));
+    await set('CamA2', { deactivate_wns: true });
+    const aBeforeCut = simA.count('disconnected');
+    obs.meters[global] = 0;
+    check('A supplies global microphone audio', !!(await waitFor(() => obs.meters[global] > 0.01, 5000)));
+    const cutMark = simA.mark();
+    await obs.request('SetCurrentProgramScene', { sceneName: 'Live' });
+    check('A loses its Program tally when switching to B',
+      !!(await simA.waitEvent('tally', (e) => e.state === 'off', 8000, cutMark)));
+    obs.meters[global] = 0;
+    check('A still supplies global audio without reconnecting after the cut',
+      !!(await waitFor(() => obs.meters[global] > 0.01, 5000)) && simA.count('disconnected') === aBeforeCut);
+
+    const bStart = simB.mark();
+    const choices = (await obs.request('GetInputPropertiesListPropertyItems', { inputName: global, propertyName: 'camera_uuid' })).propertyItems;
+    const phoneB = choices.find((i) => i.itemName === 'CamB');
+    check('global mixer properties list both phones and None',
+      !!phoneB && choices.some((i) => i.itemName === 'CamA2') && choices.some((i) => i.itemValue === ''));
+    await set(global, { camera_uuid: phoneB.itemValue });
+    check('choosing B requests its audio',
+      !!(await simB.waitEvent('start', (e) => e.audio, 15000, bStart)));
+    check('A stops when no longer visible or the selected mic',
+      !!(await simA.waitEvent('disconnected', () => true, 5000, cutMark)));
+    obs.meters[global] = 0;
+    check('B supplies the same global microphone after switching',
+      !!(await waitFor(() => obs.meters[global] > 0.01, 5000)));
+    const muteMark = simB.mark();
+    await set(global, { camera_uuid: '' });
+    check('None stops requesting microphone audio and keeps the global channel',
+      !!(await simB.waitEvent('start', (e) => !e.audio, 15000, muteMark)) && !!(await findGlobal()));
+    await obs.request('RemoveInput', { inputName: 'CamA' });
+    check('deleting another camera keeps the global channel set to None', !!(await findGlobal()));
+    await set(global, { camera_uuid: phoneB.itemValue });
+    const { sceneItemId } = await obs.request('GetSceneItemId', { sceneName: 'Live', sourceName: 'CamB' });
+    await obs.request('RemoveSceneItem', { sceneName: 'Live', sceneItemId });
+    check('deleting the selected camera removes the global microphone',
+      !!(await waitFor(async () => !(await findGlobal()), 5000)));
 
     // ---- 3. another program holds the phone ------------------------------------------------------------------
     const iriun = net.connect(4899, ipC);

@@ -117,7 +117,6 @@ async function main() {
     check('video from the app is decoded', size > 3000, `png base64 ${size} bytes`);
     const cams = (await obs.request('GetInputPropertiesListPropertyItems', { inputName: 'Niriun1', propertyName: 'camera' })).propertyItems;
     check('camera list comes from the app', cams.length > 0, JSON.stringify(cams.map((i) => i.itemName)));
-    console.log(`info  audio meter peak ${(obs.meters['Niriun1'] || 0).toFixed(4)} (an emulator microphone is silent)`);
 
     // tally: the app shows "ON AIR" / "PREVIEW" (read from its accessibility tree, no screenshots)
     await sleep(1000);
