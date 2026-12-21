@@ -268,7 +268,7 @@ O workflow [`release.yml`](.github/workflows/release.yml) é **manual** e public
 
 O workflow confere a tag, roda o CI, compila e publica. Detalhes em [`docs/ci-cd.md`](docs/ci-cd.md). O [`ci.yml`](.github/workflows/ci.yml) compila e testa a cada push na `master` e em pull requests.
 
-Para gerar o instalador na sua máquina: instale o [Inno Setup 6](https://jrsoftware.org/isinfo.php), rode `cmake --install build --config RelWithDebInfo --prefix dist` e depois execute `iscc /DAppVersion=0.3.0 installer\niriun-obs.iss`. O resultado fica em `dist-installer\`.
+Para gerar o instalador na sua máquina: instale o [Inno Setup 6](https://jrsoftware.org/isinfo.php), rode `cmake --install build --config RelWithDebInfo --prefix dist` e depois execute `iscc /DAppVersion=0.3.1 installer\niriun-obs.iss`. O resultado fica em `dist-installer\`.
 
 ---
 
@@ -298,7 +298,7 @@ O protocolo está documentado no repositório do app (`docs/PROTOCOL.md`). O plu
 | PC → celular | `0x01` vazio | a cada 3 s parado (o celular derruba cliente mudo após 10 s) |
 | celular → PC | **`0x31` tela ao parar** (modo 1 preto, 2 cartão offline) | uma vez, ao tocar em Parar |
 
-O `0x30` e o `0x31` são extensões do Niriun; o app original do Iriun as ignora. Com o `0x31` o app diz ao plugin o que deixar na fonte depois de um Parar deliberado (quadro preto ou um cartão offline); se a conexão cair, a fonte fica sem imagem como antes.
+O `0x30` e o `0x31` são extensões do Niriun; o app original do Iriun as ignora. Com o `0x31` o app diz ao plugin o que deixar na fonte depois de um Parar deliberado (quadro preto ou o cartão "Aguardando transmissão"), sempre em 1920×1080, com o celular de pé ou deitado; se a conexão cair, a fonte fica sem imagem como antes.
 
 ---
 

@@ -164,9 +164,11 @@ async function main() {
     await obs.screenshot('Niriun1', stopShot, 320, 180);
     const png = readPng(stopShot);
     const corner = png.pixel(5, 5);
-    // the card is a ring around the center, so the brightest pixel of the middle row is on it (the screenshot is stretched to 16:9)
+    // the card's light text ("Aguardando transmissão") sits at about 66% of the height; the brightest pixel of that band is on it
     let ring = [0, 0, 0];
-    for (let x = 0; x < png.w; x++) { const p = png.pixel(x, Math.floor(png.h / 2)); if (p[0] + p[1] + p[2] > ring[0] + ring[1] + ring[2]) ring = p; }
+    const bandTop = Math.floor(png.h * 0.63), bandBottom = Math.floor(png.h * 0.70);
+    for (let y = bandTop; y < bandBottom; y++)
+      for (let x = 0; x < png.w; x++) { const p = png.pixel(x, y); if (p[0] + p[1] + p[2] > ring[0] + ring[1] + ring[2]) ring = p; }
     const dark = (p) => p[0] + p[1] + p[2] < 30; // black is 0; the card's purple is about 50
     if (expectCard) {
       check('offline card: purple background and light ring', corner[2] > corner[0] && !dark(corner) && ring[0] + ring[1] + ring[2] > 300, `corner ${corner} ring ${ring}`);
