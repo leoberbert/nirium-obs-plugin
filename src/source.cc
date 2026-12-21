@@ -43,6 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "ffmpeg_decode.h"
 #include "net.h"
 #include "niriun_protocol.h"
+#include "offline_card.h"
 #include "plugin.h"
 #include "util.h"
 
@@ -864,52 +865,44 @@ bool NiriunSource::handle_packet(Session &s, niriun::Framer &framer, const std::
     return true;
 }
 
-namespace {
-
-/** The "offline" card: a ring with a slash through it, centered. */
-bool offline_card_pixel(int x, int y, int w, int h)
-{
-    const float unit = (float)(w < h ? w : h);
-    const float radius = unit * 0.14f, half = unit * 0.012f;
-    const float dx = (float)x - w * 0.5f, dy = (float)y - h * 0.5f;
-    const float d = sqrtf(dx * dx + dy * dy);
-    if (fabsf(d - radius) <= half)
-        return true;
-    return d < radius && fabsf(dx - dy) * 0.70710678f <= half;
-}
-
-}  // namespace
-
 void NiriunSource::show_stop_frame(niriun::StopScreen mode, int w, int h)
 {
-    if (w < 2 || h < 2) {
-        w = 1280;
-        h = 720;
-    }
-    w &= ~1;
-    h &= ~1;
-    const int cw = w / 2, ch = h / 2;
     const bool card = mode == niriun::kStopOffline;
+    if (card) {
+        // The card is a fixed 16:9 picture (one baked H.264 IDR), whatever the phone's orientation was.
+        FFmpegDecoder dec;
+        std::vector<uint8_t> data(sizeof(kOfflineCardH264) + AV_INPUT_BUFFER_PADDING_SIZE, 0);
+        memcpy(data.data(), kOfflineCardH264, sizeof(kOfflineCardH264));
+        obs_source_frame2 pic = {};
+        bool got = false;
+        if (dec.init_video(AV_CODEC_ID_H264, false)) {
+            // The IDR normally decodes at once; repeating it pushes the picture out of a decoder that holds one back.
+            for (int i = 0; i < 3 && !got; i++)
+                if (!dec.decode_video(data.data(), sizeof(kOfflineCardH264), i, &pic, &got))
+                    break;
+        }
+        if (got) {
+            pic.timestamp = os_gettime_ns();
+            obs_source_output_video2(source, &pic);
+            stop_card_shown = true;
+            ilog("showing the offline card after Stop");
+            return;
+        }
+        elog("the offline card did not decode; showing black");
+    }
+
+    // Black is also a fixed 1920x1080 picture, whatever the phone's size or orientation was.
+    w = 1920;
+    h = 1080;
+    const int cw = w / 2, ch = h / 2;
     stop_buf.assign((size_t)w * h + 2 * (size_t)cw * ch, 0);
     uint8_t *y = stop_buf.data();
     uint8_t *u = y + (size_t)w * h;
     uint8_t *v = u + (size_t)cw * ch;
-    // Limited-range BT.709: black is 16/128/128; the card is dark purple with a light purple ring.
-    memset(y, card ? 24 : 16, (size_t)w * h);
-    memset(u, card ? 137 : 128, (size_t)cw * ch);
-    memset(v, card ? 133 : 128, (size_t)cw * ch);
-    if (card) {
-        for (int row = 0; row < h; row++)
-            for (int col = 0; col < w; col++)
-                if (offline_card_pixel(col, row, w, h))
-                    y[(size_t)row * w + col] = 153;
-        for (int row = 0; row < ch; row++)
-            for (int col = 0; col < cw; col++)
-                if (offline_card_pixel(col * 2, row * 2, w, h)) {
-                    u[(size_t)row * cw + col] = 173;
-                    v[(size_t)row * cw + col] = 149;
-                }
-    }
+    // Limited-range BT.709 black.
+    memset(y, 16, (size_t)w * h);
+    memset(u, 128, (size_t)cw * ch);
+    memset(v, 128, (size_t)cw * ch);
 
     obs_source_frame2 f = {};
     f.width = (uint32_t)w;
@@ -926,7 +919,7 @@ void NiriunSource::show_stop_frame(niriun::StopScreen mode, int w, int h)
     f.linesize[1] = f.linesize[2] = (uint32_t)cw;
     obs_source_output_video2(source, &f);
     stop_card_shown = true;
-    ilog("showing the %s screen after Stop", card ? "offline" : "black");
+    ilog("showing the black screen after Stop");
 }
 
 void NiriunSource::run_session(socket_t sock, const StartParams &sp)
