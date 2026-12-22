@@ -2,10 +2,12 @@
 
 Este guia mostra como usar o celular como fonte de vídeo no OBS Studio. As interfaces foram capturadas no app Android e no OBS 32.2.2 portátil. A imagem da câmera foi substituída por um cenário fictício, e o endereço IP local foi ocultado.
 
+**[Baixar o app Niriun para Android na Google Play](https://play.google.com/store/apps/details?id=com.niriun.app)**
+
 ## 1. Instale o plugin e o app
 
 - **Computador:** feche o OBS e instale o plugin conforme o [guia de instalação](INSTALACAO.md). Há pacotes para Windows instalado, Windows portátil, Linux nativo e Flatpak.
-- **Celular:** instale o [Niriun na Google Play](https://play.google.com/store/apps/details?id=com.niriun.app). Para Wi-Fi, conecte o computador e o celular à mesma rede.
+- **Celular:** instale o app Niriun da Google Play pelo link acima. Para Wi-Fi, conecte o computador e o celular à mesma rede.
 
 ## 2. Prepare a câmera no celular
 
@@ -29,7 +31,7 @@ Abra o Niriun, toque em **Escolher destino** e selecione **OBS Studio**, em **Re
 
 4. Confirme que o estado mudou para **Conectado** e que a imagem do celular apareceu. Clique em **OK** para fechar as propriedades.
 
-   ![Propriedades da fonte Niriun com imagem ilustrativa, estado Conectado e formato 1920×1080 H.264.](../assets/screenshots/obs-propriedades.webp)
+   <img src="../assets/screenshots/obs-propriedades.webp" width="640" height="420" alt="Propriedades da fonte Niriun com a prévia da câmera, estado Conectado e botão OK.">
 
 ### Se o celular não aparecer
 
