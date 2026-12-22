@@ -51,6 +51,14 @@ Feche o OBS e baixe o pacote para **a forma como você usa o OBS**:
 - **Avisa quem está atrás da câmera.** A borda fica magenta com a fonte no programa e âmbar quando ela está só no preview do Modo Estúdio. Isso é o **tally**: ele sinaliza o estado da fonte no OBS, não se a transmissão já começou na internet.
 - **Controla a câmera pelo OBS.** Ajuste zoom, lanterna, espelho e trava de foco/exposição nas propriedades da fonte. É possível manter um celular como microfone global ao trocar de cena.
 
+### Exemplo: uma palestra ao vivo
+
+Use um celular Android como câmera lateral para captar o palestrante enquanto o OBS alterna entre os slides e a imagem do palco. O app captura e envia o sinal; o plugin coloca esse sinal na cena como uma fonte nativa. Quem opera a câmera vê pelo tally quando o enquadramento entrou no programa.
+
+![Diagrama: o app Android envia vídeo e áudio ao plugin Niriun, que os entrega ao OBS como fonte. O plugin devolve tally e controles ao celular. A live sai do OBS para o YouTube.](assets/niriun-evento.svg)
+
+Nesse modo, **é o OBS que inicia a transmissão para o público**. A conexão entre o app e o plugin fica na rede local ou no cabo USB. O YouTube é um exemplo de destino, não um requisito.
+
 ## Documentação e suporte
 
 - **Para usar:** [Instalação e requisitos](docs/INSTALACAO.md) · [Guia visual](docs/PRIMEIROS-PASSOS.md) · [Configuração e tally](docs/CONFIGURACAO.md) · [Problemas comuns e logs](docs/PROBLEMAS.md)
