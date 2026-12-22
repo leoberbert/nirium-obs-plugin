@@ -14,12 +14,12 @@ phone (Niriun app)  ──── Wi-Fi or USB ────►  OBS + niriun-obs 
    tally border   ◄──── tally (ON AIR) ─────  knows if the source is on program
 ```
 
-Portuguese (main documentation): [README.md](README.md), with detailed guides in [docs/](docs/INSTALACAO.md). with detailed guides in [docs/](docs/INSTALACAO.md).
+Portuguese: [README](README.md) · [Illustrated quick start](docs/PRIMEIROS-PASSOS.md) · [Installation guide](docs/INSTALACAO.md).
 
 ## Use
 
 1. Install the plugin (below) and restart OBS Studio.
-2. On the phone: open Niriun and press **Start**.
+2. On the phone: open Niriun, select **OBS Studio** as the destination, and tap the red transmit button.
 3. In OBS: **Sources → + → Niriun**. Pick the phone in **Device** (it is found automatically on the same Wi-Fi; for a cable
    choose the `[USB]` entry, or use *WiFi IP* and type the address shown in the app's Details) and press **Activate**.
 4. The phone's border turns **magenta** while the source is on the program output and **amber** when it is in the preview
@@ -69,8 +69,8 @@ scripts\install-windows.ps1
 
 The release has `niriun-obs-<version>-linux-x64.tar.gz`: unpack it and run `scripts/install-linux.sh` (per user, no root). To build it yourself:
 
-Needs OBS Studio 29.1+ (FFmpeg 5.1+), `libobs` development files (`libobs-dev` / `obs-studio-devel`), FFmpeg `libavcodec`/`libavutil` headers
-and `simde`. `adb` is optional (USB connection).
+Use OBS Studio 32.x or 33.x with matching `libobs` and FFmpeg development files (`libavcodec`, `libavutil`), plus `simde`.
+`adb` is optional (USB connection). See the [Linux compatibility notes](docs/INSTALACAO.md#linux) before using the package with native OBS or AppImage.
 
 ```bash
 cmake -S . -B build

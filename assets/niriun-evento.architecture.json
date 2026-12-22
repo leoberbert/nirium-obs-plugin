@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Evento ao vivo com Niriun e OBS",
+    "locale": "pt-BR",
+    "output": "niriun-evento.html",
+    "quality_profile": "showcase",
+    "legend": { "mode": "hidden" }
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    { "id": "app", "type": "frontend", "label": "App Niriun", "sublabel": "Android · câmera lateral" },
+    { "id": "plugin", "type": "backend", "label": "Plugin Niriun", "sublabel": "Fonte dentro do OBS" },
+    { "id": "obs", "type": "backend", "label": "OBS Studio", "sublabel": "Cenas e programa" },
+    { "id": "publico", "type": "external", "label": "YouTube", "sublabel": "Destino configurado no OBS" }
+  ],
+  "connections": [
+    { "id": "midia", "from": "app", "to": "plugin", "label": "Vídeo e áudio", "variant": "emphasis" },
+    { "id": "fonte", "from": "plugin", "to": "obs", "label": "Fonte da cena", "variant": "emphasis" },
+    { "id": "tally", "from": "plugin", "to": "app", "label": "Tally e controles", "variant": "dashed" },
+    { "id": "live", "from": "obs", "to": "publico", "label": "Live iniciada no OBS", "variant": "emphasis" }
+  ]
+}
