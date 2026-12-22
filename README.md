@@ -10,8 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leoberbert/nirium-obs-plugin/releases/latest"><img src="https://img.shields.io/badge/Baixar%20plugin-GitHub%20Releases-820AD1?style=for-the-badge&logo=github&logoColor=white" alt="Baixar o plugin para OBS"></a>
+  <a href="https://github.com/leoberbert/nirium-obs-plugin/releases/latest"><img src="https://img.shields.io/github/v/release/leoberbert/nirium-obs-plugin?style=for-the-badge&amp;logo=github&amp;logoColor=white&amp;color=820AD1&amp;label=Baixar%20plugin" alt="Baixar a última versão do plugin para OBS"></a>
   <a href="https://play.google.com/store/apps/details?id=com.niriun.app"><img src="https://img.shields.io/badge/Instalar%20app-Google%20Play-820AD1?style=for-the-badge&logo=googleplay&logoColor=white" alt="Instalar o app Niriun no Android"></a>
+  <a href="https://github.com/leoberbert/nirium-obs-plugin/releases"><img src="https://img.shields.io/github/downloads/leoberbert/nirium-obs-plugin/total?style=for-the-badge&amp;color=820AD1&amp;label=Downloads" alt="Total de downloads das releases do plugin"></a>
 </p>
 
 <p align="center">
