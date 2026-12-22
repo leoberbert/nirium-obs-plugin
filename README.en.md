@@ -14,7 +14,7 @@ phone (Niriun app)  ──── Wi-Fi or USB ────►  OBS + niriun-obs 
    tally border   ◄──── tally (ON AIR) ─────  knows if the source is on program
 ```
 
-Portuguese (main documentation): [README.md](README.md).
+Portuguese (main documentation): [README.md](README.md), with detailed guides in [docs/](docs/INSTALACAO.md). with detailed guides in [docs/](docs/INSTALACAO.md).
 
 ## Use
 
@@ -40,15 +40,18 @@ The first phone you activate becomes the **Niriun Microphone** in the global mix
 | USB: `adb forward` | `adb` in PATH or in the Android SDK (`ANDROID_HOME`, `%LOCALAPPDATA%\Android\Sdk`); optional |
 | *WiFi IP* | the address of the phone, port 4699 |
 
-## Install (Windows, OBS Studio 32.x)
+## Install (Windows, OBS Studio 32.x or 33.x)
 
-Download `niriun-obs-windows-x64` from the CI artifacts (or build it, below) and either
+Download from the [latest release](https://github.com/leoberbert/nirium-obs-plugin/releases/latest) and close OBS first:
 
-* unzip it into the OBS Studio folder (`C:\Program Files\obs-studio`, administrator), or
-* run `scripts\install-windows.ps1` for the current user only (`%APPDATA%\obs-studio\plugins\niriun-obs`).
+* `niriun-obs-<version>-windows-x64-setup.exe`: run it; it finds OBS and picks the folder layout for OBS 32 or 33 itself, or
+* `niriun-obs-<version>-windows-x64-portable.zip`: OBS 32 takes `obs-plugins\` and `data\`, OBS 33 (the folder has `core\`) takes `plugins\`; copy them into the OBS folder, or
+* run `scripts\install-windows.ps1` from the source tree for the current user only (`%APPDATA%\obs-studio\plugins\niriun-obs`).
 
 The plugin links against the FFmpeg that OBS ships; it refuses to load if the major version of `avcodec` differs from the
-one it was built with (build against the OBS release you run).
+one it was built with (OBS 32.2.2 and 33.0.3 both ship `avcodec-62`; for other releases, build against the OBS you run).
+
+The Portuguese [docs/](docs/INSTALACAO.md) have the full step-by-step for every platform.
 
 ## Build
 
@@ -63,6 +66,8 @@ scripts\install-windows.ps1
 ```
 
 ## Install (Linux)
+
+The release has `niriun-obs-<version>-linux-x64.tar.gz`: unpack it and run `scripts/install-linux.sh` (per user, no root). To build it yourself:
 
 Needs OBS Studio 29.1+ (FFmpeg 5.1+), `libobs` development files (`libobs-dev` / `obs-studio-devel`), FFmpeg `libavcodec`/`libavutil` headers
 and `simde`. `adb` is optional (USB connection).

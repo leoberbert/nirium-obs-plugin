@@ -25,7 +25,9 @@ Arquivos publicados:
 | Arquivo | Conteúdo |
 | --- | --- |
 | `niriun-obs-<versão>-windows-x64-setup.exe` | Instalador (Inno Setup, `installer/niriun-obs.iss`) |
-| `niriun-obs-<versão>-windows-x64-portable.zip` | `obs-plugins` e `data` para copiar na pasta do OBS |
+| `niriun-obs-<versão>-windows-x64-portable.zip` | `obs-plugins` e `data` (OBS 32) e `plugins` (OBS 33) para copiar na pasta do OBS |
+| `niriun-obs-<versão>-linux-x64.tar.gz` | `.so` compilado no Ubuntu e `scripts/install-linux.sh` |
+| `niriun-obs-<versão>-obs-flatpak.flatpak` | Extensão do OBS Studio em Flatpak |
 | `SHA256SUMS.txt` | Somas SHA-256 dos arquivos acima |
 
 Não há secrets: o workflow usa só o `GITHUB_TOKEN` (permissão `contents: write`). Os binários não são assinados, então o Windows SmartScreen pode avisar na primeira execução do instalador.
