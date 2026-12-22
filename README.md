@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/obs-propriedades.png" alt="Propriedades da fonte Niriun no OBS Studio, conectada a um celular" width="85%">
+  <img src="assets/screenshots/obs-janela.png" alt="Propriedades da fonte Niriun no OBS Studio, conectada a um celular" width="90%">
 </p>
 
 ## Em resumo
@@ -46,22 +46,33 @@ celular (app Niriun) ──── Wi-Fi ou USB ────►  OBS + plugin Nir
    borda do tally     ◄──── tally (NO AR) ─────  sabe se a fonte está no programa
 ```
 
-<p align="center">
-  <img src="assets/screenshots/celular-tally.png" alt="App Niriun com a borda de tally no celular" width="30%">
-  &nbsp;&nbsp;
-  <img src="assets/screenshots/obs-adicionar-fonte.png" alt="Adicionando a fonte Niriun no OBS Studio" width="60%">
-</p>
+<table>
+<tr>
+<td width="30%" align="center" valign="top">
+  <img src="assets/screenshots/celular-tally-recorte.png" alt="App Niriun com a borda de tally no celular" width="100%">
+</td>
+<td valign="top">
+
+### Tally no celular
+
+Quando a fonte entra no programa, a borda do celular acende em **magenta** e o app mostra `AO VIVO`. No preview do Modo Estúdio, a borda fica **âmbar**. Quem está atrás da câmera sabe na hora se está no ar, sem olhar para o computador.
+
+Ao parar a transmissão, o app pede confirmação dupla se a câmera estiver no ar.
+
+</td>
+</tr>
+</table>
 
 ## Instalação
 
-Baixe o arquivo da [última release](https://github.com/leoberbert/nirium-obs-plugin/releases/latest), feche o OBS e instale:
+Baixe da [última release](https://github.com/leoberbert/nirium-obs-plugin/releases/latest) o arquivo do seu sistema e feche o OBS antes de instalar:
 
-| Sistema | Arquivo | Como |
+| Seu OBS | Arquivo da release | Como instalar |
 |---|---|---|
-| **Windows** | `niriun-obs-<versão>-windows-x64-setup.exe` | Execute e avance. Acha o OBS 32 ou 33 sozinho |
-| **Linux (Flatpak)** | `niriun-obs-<versão>-obs-flatpak.flatpak` | `flatpak install --user niriun-obs-<versão>-obs-flatpak.flatpak` |
-| **Linux (OBS do sistema, AppImage)** | `niriun-obs-<versão>-linux-x64.tar.gz` | Descompacte e rode `scripts/install-linux.sh` |
-| Windows portátil | `niriun-obs-<versão>-windows-x64-portable.zip` | Copie as pastas para o OBS |
+| **Windows** | `…windows-x64-setup.exe` | Execute e avance. Acha o OBS 32 ou 33 sozinho |
+| **Linux, Flatpak** | `…obs-flatpak.flatpak` | `flatpak install --user <arquivo>` |
+| **Linux, OBS do sistema ou AppImage** | `…linux-x64.tar.gz` | Descompacte e rode `scripts/install-linux.sh` |
+| **Windows portátil** | `…windows-x64-portable.zip` | Copie as pastas para o OBS |
 
 Requer OBS Studio **32.x ou 33.x** e o app Niriun no celular Android. Todos os passos, o formato de pastas do OBS 33, o Flatpak, o OBS portátil e a remoção estão em **[docs/INSTALACAO.md](docs/INSTALACAO.md)**.
 
@@ -71,6 +82,9 @@ Para conferir: no OBS, **Fontes → +** deve listar **Niriun**.
 
 1. **No celular:** abra o Niriun e toque em **Iniciar**.
 2. **No OBS:** **Fontes → + → Niriun** e dê um nome.
+
+   <img src="assets/screenshots/obs-adicionar-recorte.png" alt="Adicionando a fonte Niriun no OBS Studio" width="60%">
+
 3. Em **Dispositivo**, escolha o celular:
    - ele aparece sozinho se estiver na mesma rede Wi-Fi (`Nome [WiFi] (192.168.x.x)`);
    - por cabo, escolha a entrada `[USB]` (ative a depuração USB no celular);
