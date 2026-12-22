@@ -31,7 +31,7 @@ Abra o Niriun, toque em **Escolher destino** e selecione **OBS Studio**, em **Re
 
 4. Confirme que o estado mudou para **Conectado** e que a imagem do celular apareceu. Clique em **OK** para fechar as propriedades.
 
-   <img src="../assets/screenshots/obs-propriedades.webp" width="640" height="420" alt="Propriedades da fonte Niriun com a prévia da câmera, estado Conectado e botão OK.">
+   ![Propriedades da fonte Niriun com a prévia da câmera, estado Conectado e botão OK.](../assets/screenshots/obs-conectado.png)
 
 ### Se o celular não aparecer
 
