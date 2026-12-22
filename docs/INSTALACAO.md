@@ -151,4 +151,4 @@ flatpak-builder --disable-rofiles-fuse --default-branch=stable --user --install 
 
 Abra o OBS, clique em **Fontes → +** e procure **Niriun** na lista. Se não aparecer, veja **Ajuda → Arquivos de log → Ver log atual** e procure por `niriun-obs`: a linha `module loaded` indica que o plugin carregou.
 
-Se algo der errado, veja [Problemas comuns](PROBLEMAS.md).
+Para conectar o celular, siga o [guia visual de primeiros passos](PRIMEIROS-PASSOS.md). Se algo der errado, veja [Problemas comuns](PROBLEMAS.md).

@@ -5,7 +5,7 @@
 | **Niriun** não aparece em *Fontes* | Confirme que o OBS é 64 bits, versão 32.x ou 33.x, e procure `niriun-obs` no log do OBS (**Ajuda → Arquivos de log → Ver log atual**) |
 | Log diz `libavcodec major version ... does not match` | O OBS usa outro FFmpeg: [compile o plugin](COMPILAR.md) contra a sua versão do OBS |
 | O celular não aparece na lista | Mesma rede Wi-Fi? Clique em **Atualizar lista**; permita o OBS no firewall (redes privadas; no Linux, UDP 4698); ou use **IP do WiFi** |
-| Fica em "Procurando o celular..." | O app precisa estar em **Iniciar**; outro programa (ou outro OBS) pode estar conectado ao celular, que aceita um cliente por vez |
+| Fica em "Procurando o celular..." | No app escolha **OBS Studio** como destino e toque em **Transmitir**. Outro OBS pode estar conectado: o celular aceita um cliente por vez. Veja o [guia visual](PRIMEIROS-PASSOS.md#2-prepare-a-câmera-no-celular). |
 | Entrada `[USB]` não aparece | Ative a depuração USB, aceite a chave no celular e confira `adb devices` (no Flatpak o USB não está disponível) |
 | Cores diferentes da câmera | Troque a **Matriz de cor** para Rec. 601 ou Rec. 709 |
 | HEVC reconecta sem parar | O codificador do celular recusou o HEVC: use H.264 |
